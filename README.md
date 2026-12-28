@@ -6,6 +6,10 @@ Drop a photo in. It gets edited for you, start to finish, and tells you when it 
 
 Every edit above was made by the app alone. Photo sources are listed under Credits.
 
+## Try it
+
+**[Open Photo Coach in your browser](https://abduljabbarmahar.github.io/photo-coach/)**. Nothing to install. Use Chrome or Edge.
+
 ## What it does
 
 - Recognises the kind of photo (portrait, food, sunset, night and more) and edits it to suit.
@@ -19,7 +23,7 @@ Every edit above was made by the app alone. Photo sources are listed under Credi
 
 [GUIDE.md](GUIDE.md) holds the editing research behind it, with sources, test results and limits.
 
-## Run it
+## Run it on your own computer
 
 Download it with the green **Code** button, then **Download ZIP**, and unzip it.
 
