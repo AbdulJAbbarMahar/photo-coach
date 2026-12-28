@@ -136,4 +136,50 @@ const lamp = faceIn([1.1, 0.62, 0.33], [1, 0.98, 0.88]), deep = faceIn([0.6, 0.3
 assert.ok(cooled(lamp) && lamp.list[2].p.temp < -5, 'orange lamps are corrected');
 assert.ok(!cooled(deep), 'deep skin is not mistaken for orange light');
 
+// Landscape areas: scores become masks, each area changes alone, and only outdoor scenes are edited this way.
+const N2 = 8, scores = new Float32Array(150 * N2 * N2);
+for (let j = 0; j < N2 * N2; j++) scores[(j < 32 ? 2 : 4) * N2 * N2 + j] = 9; // sky above, trees below
+const found = C.areaMasks(scores, N2);
+assert.deepStrictEqual(Object.keys(found), ['sky', 'plants']);
+assert.ok(found.sky.data[0] > 0.99 && found.sky.data[15] < 0.01 && Math.abs(found.sky.share - 0.5) < 0.01);
+assert.deepStrictEqual(C.areaMasks(new Float32Array(150 * N2 * N2), N2), {}, 'a clueless model gives no areas');
+const scenery = image((x, y) => (y < 20 ? [150, 175, 200] : [70, 80, 55])), areas = { sky: found.sky, plants: found.plants };
+const bluer = C.render(scenery, W, H, P({ skyColour: 60, skyLight: -20 }), { areas });
+assert.ok(bluer[2] - bluer[0] > 60 && bluer[0] < 140, 'the sky gets deeper');
+assert.deepStrictEqual([...bluer.slice(-4)], [70, 80, 55, 255], 'the trees do not change with the sky');
+assert.deepStrictEqual([...C.render(scenery, W, H, P({ sky: 50 }), { areas: { plants: found.plants } }).slice(0, 4)], [150, 175, 200, 255], 'no top gradient when no sky was found');
+assert.strictEqual(C.render(image(() => [255, 255, 255]), W, H, P({ skyLight: -60 }), { areas })[0], 255, 'white clouds stay white');
+const titles = (kind) => A.versions(scenery, W, H, { kind, areas }, null).list[2].why.map(([t]) => t);
+assert.ok(titles('landscape').includes('Deepened the sky') && titles('landscape').includes('Freshened the plants'));
+assert.ok(titles('vehicle').includes('Deepened the sky'), 'a car under a clear sky gets a sky edit');
+const tower = image((x, y) => (y < 20 ? [130, 165, 195] : (x + y) % 2 ? [90, 90, 90] : [130, 130, 130]));
+const lightOf = (px, kind) => A.measure(px, W, H, { kind, areas }).light, rocks = image((x, y) => (y < 20 ? [130, 165, 195] : (x + y) % 2 ? [150, 90, 60] : [180, 120, 85]));
+assert.ok(A.lightColour(tower, W, H).bg > 0.05 && Math.abs(lightOf(tower, 'city').bg) < 0.01, 'a blue sky is not blue light');
+assert.deepStrictEqual(lightOf(rocks, 'landscape'), A.lightColour(rocks, W, H), 'red rocks are not orange light');
+assert.strictEqual(A.measure(tower, W, H, { kind: 'product', areas }).kind, 'other', 'a mast against the sky is not a product');
+assert.ok(!titles('interior').some((t) => /sky|plants/.test(t)), 'areas are not trusted indoors');
+
+assert.deepStrictEqual([...A.greyLight(Uint8ClampedArray.from([200, 100, 60, 255]))], [120, 120, 120, 255], 'a colour cast is taken out for the second look');
+
+// Photo details: kept, turned upright, new size, place removed unless asked for, thumbnail dropped.
+const X = require('./exif.js');
+for (const le of [true, false]) {
+  const t = new Uint8Array(300), v = new DataView(t.buffer), text = (at, q) => [...q].forEach((c, i) => { t[at + i] = c.charCodeAt(0); });
+  const entry = (at, tag, type, count, value) => { v.setUint16(at, tag, le); v.setUint16(at + 2, type, le); v.setUint32(at + 4, count, le); if (type === 3) v.setUint16(at + 8, value, le); else v.setUint32(at + 8, value, le); };
+  text(0, le ? 'II' : 'MM'); v.setUint16(2, 42, le); v.setUint32(4, 8, le);
+  v.setUint16(8, 4, le); entry(10, 0x0110, 2, 8, 70); entry(22, 0x0112, 3, 1, 6); entry(34, 0x8769, 4, 1, 80); entry(46, 0x8825, 4, 1, 120); v.setUint32(58, 170, le);
+  text(70, 'MyPhone\0');
+  v.setUint16(80, 1, le); entry(82, 0xa002, 4, 1, 4000);
+  v.setUint16(120, 1, le); entry(122, 2, 5, 3, 140); text(140, 'SECRETPLACE');
+  v.setUint16(170, 2, le); entry(172, 0x0201, 4, 1, 220); entry(184, 0x0202, 4, 1, 50); text(220, 'THUMBNAIL');
+  const jpg = Uint8Array.from([0xff, 0xd8, 0xff, 0xda, 0, 2, 1, 2, 0xff, 0xd9]), saved = X.insert(jpg, t), kept = X.find(saved);
+  assert.deepStrictEqual([...kept], [...t], 'details are found again');
+  assert.deepStrictEqual([...saved.slice(-8)], [...jpg.slice(2)], 'the picture itself is untouched');
+  const c = X.clean(kept, 800, 600, false), words = Buffer.from(c).toString('latin1'), out = new DataView(c.buffer);
+  assert.ok(words.includes('MyPhone') && !words.includes('SECRET') && !words.includes('THUMB'));
+  assert.strictEqual(out.getUint16(30, le), 1); assert.strictEqual(out.getUint32(90, le), 800); assert.strictEqual(out.getUint32(58, le), 0);
+  assert.ok(Buffer.from(X.clean(kept, 800, 600, true)).toString('latin1').includes('SECRETPLACE'));
+}
+assert.strictEqual(X.find(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), null);
+
 console.log('all checks passed, fill error', (error / n).toFixed(0));

@@ -26,12 +26,12 @@
   };
 
   // The colour of the light, measured three ways (bright areas, all areas, edges). A real tint shows up in all of them;
-  // a red shirt or green field does not, so disagreement lowers the confidence.
-  function lightColour(px, w, h) {
+  // a red shirt or green field does not, so disagreement lowers the confidence. `sky` is left out if given.
+  function lightColour(px, w, h, sky) {
     const sums = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], P = 6;
     for (let y = 0; y < h - 1; y += 2) for (let x = 0; x < w - 1; x += 2) {
       const i = (y * w + x) * 4, max = Math.max(px[i], px[i + 1], px[i + 2]), min = Math.min(px[i], px[i + 1], px[i + 2]);
-      if (px[i + 3] === 0 || max > 250 || max < 12) continue;
+      if (px[i + 3] === 0 || max > 250 || max < 12 || (sky && C.maskAt(sky, x / (w - 1), y / (h - 1)) > 0.3)) continue;
       for (let c = 0; c < 3; c++) {
         const v = px[i + c] / 255;
         sums[0][c] += v ** P;
@@ -45,6 +45,20 @@
     const rg = found.reduce((a, f) => a + f[0], 0) / found.length, bg = found.reduce((a, f) => a + f[1], 0) / found.length;
     const size = Math.hypot(rg, bg), spread = Math.max(...found.map((f) => Math.hypot(f[0] - rg, f[1] - bg)));
     return { rg, bg, sure: size > 0.03 ? clamp(1.25 - spread / size, 0, 1) : 0 };
+  }
+
+  // The photo as if its average colour were grey.
+  function greyLight(px) {
+    const s = [0, 0, 0];
+    for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) s[c] += px[i + c];
+    const grey = (s[0] + s[1] + s[2]) / 3;
+    return px.map((v, i) => (i % 4 === 3 ? v : v * Math.min(3, grey / (s[i % 4] || 1))));
+  }
+
+  // A blue sky is not blue light. If the tint is mostly gone without the sky, it was only the sky.
+  function lightWithSky(px, w, h, sky) {
+    const all = lightColour(px, w, h), rest = sky && lightColour(px, w, h, sky);
+    return rest && Math.hypot(rest.rg, rest.bg) < Math.hypot(all.rg, all.bg) / 2 ? rest : all;
   }
 
   // Slider positions that cancel a colour of light.
@@ -74,9 +88,28 @@
     return n > 30 ? sum.map((v) => v / n) : null;
   }
 
+  // Average colour of each landscape area: { share, light, sat, blue }.
+  function areaFacts(px, w, h, areas) {
+    return Object.fromEntries(Object.entries(areas).map(([name, m]) => {
+      const sum = [0, 0, 0];
+      let on = 0, white = 0;
+      for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+        const k = C.maskAt(m, w > 1 ? x / (w - 1) : 0, h > 1 ? y / (h - 1) : 0);
+        if (k < 0.5) continue;
+        for (let c = 0; c < 3; c++) sum[c] += px[i + c];
+        if (Math.min(px[i], px[i + 1], px[i + 2]) > 247) white++;
+        on++;
+      }
+      const [r, g, b] = sum.map((v) => v / (on || 1)), max = Math.max(r, g, b, 1);
+      return [name, { share: on / (w * h), light: lum(r, g, b), sat: (max - Math.min(r, g, b)) / max, blue: b > r * 1.05, white: white / (on || 1) }];
+    }));
+  }
+
   // Everything the plans need to know. scene = { kind, mask, face, faces, objects }.
   function measure(px, w, h, scene = {}) {
-    const s = C.stats(px, w, h), kind = SCENES[scene.kind] ? scene.kind : 'other';
+    const s = C.stats(px, w, h), areas = outdoorAreas(scene.kind, scene.areas ?? {});
+    // Something against the sky (a mast, a kite) is not a product on a backdrop: keep the sky a sky.
+    const kind = SCENES[scene.kind] && !(scene.kind === 'product' && areas.sky) ? scene.kind : 'other';
     let vivid = 0, blue = 0, bluish = 0, inside = 0, inL = 0, outL = 0;
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
       const max = Math.max(px[i], px[i + 1], px[i + 2]), min = Math.min(px[i], px[i + 1], px[i + 2]);
@@ -88,7 +121,7 @@
       }
     }
     const total = w * h, share = inside / total;
-    return { ...s, kind, vivid: vivid / total, blue: blue / total, bluish: bluish / total, mono: s.sat < 0.035, light: lightColour(px, w, h), noise: C.noiseLevel(px, w, h),
+    return { ...s, kind, areas: areaFacts(px, w, h, areas), vivid: vivid / total, blue: blue / total, bluish: bluish / total, mono: s.sat < 0.035, light: lightWithSky(px, w, h, areas.sky), noise: C.noiseLevel(px, w, h),
       skin: averageSkin(px, w, h, scene.face), subject: share > 0.02 && share < 0.85 ? { share, light: inL / inside, around: outL / (total - inside) } : null };
   }
 
@@ -193,10 +226,38 @@
     return why;
   }
 
+  // The model that finds landscape areas makes things up on photos that are not outdoors. So areas count in outdoor scenes,
+  // and in photos that may be outdoors (a car, a dog, an object against the sky) only when there is clearly a sky.
+  const OUTDOOR = ['landscape', 'sunset', 'snow', 'water', 'forest', 'city'], MAYBE = ['product', 'vehicle', 'animal', 'group', 'portrait', 'flower', 'other'];
+  function outdoorAreas(kind, areas) {
+    return OUTDOOR.includes(kind) || (MAYBE.includes(kind) && areas.sky?.sure > 0.95 && areas.sky.share > 0.08) ? areas : {};
+  }
+
+  // Edit the parts of a landscape on their own, the way professionals use masks.
+  // k = strength of the version, colour = false when colours must be left alone.
+  function areaSteps(p, f, k, colour) {
+    const why = [], { sky, plants, water, mountain, building } = f.areas;
+    const step = (area, sliders, title, text) => {
+      const keys = Object.entries(sliders).filter(([s, v]) => Math.abs(v * k) >= 1 && (colour || s !== 'Colour')).map(([s, v]) => { p[area + s] = Math.round(v * k); return area + s; });
+      if (keys.length) why.push([title, text, keys]);
+    };
+    if (sky?.share > 0.05 && sky.white < 0.5) {
+      const deeper = -clamp((sky.light - 130) * 0.2, 0, 20);
+      if (f.kind === 'sunset') step('sky', { Colour: 20, Light: -6, Clarity: 14 }, 'Enriched the sky', 'The sky is the point of a sunset, so only the sky got more colour and depth.');
+      else if (sky.blue && sky.sat > 0.08) step('sky', { Colour: clamp((0.6 - sky.sat) * 100, 0, 40), Light: deeper, Clarity: 14 }, 'Deepened the sky', 'A sky mask, so trees, hills and buildings against it did not change.');
+      else step('sky', { Light: deeper / 2, Clarity: 32 }, 'Brought out the clouds', 'The sky was flat and pale. Only the sky was changed.');
+    }
+    if (plants?.share > 0.05) step('plants', { Colour: clamp((0.55 - plants.sat) * 80, 0, 25), Light: clamp((85 - plants.light) * 0.4, 0, 18) }, 'Freshened the plants', 'Trees and grass looked dull or dark. Only they were changed.');
+    if (water?.share > 0.05) step('water', { Colour: clamp((0.55 - water.sat) * 70, 0, 25), Clarity: 14 }, 'Brought out the water', 'More colour and sparkle in the water only.');
+    if (mountain?.share > 0.03) step('mountain', { Clarity: 24, Light: -4 }, 'Added detail to the mountains', 'Far hills look flat and hazy, so they got more local contrast and are slightly darker.');
+    if (building?.share > 0.08) step('building', { Clarity: 14 }, 'Sharpened the buildings', 'Walls and stone can take more texture than sky or plants.');
+    return why;
+  }
+
   // Several complete edits to choose from. `expert` is the learned colour table for this photo, or null.
   function plans(px, w, h, scene, f, expert) {
     const { p: base, why, rule, left } = repairs(f), out = [];
-    const after = (p) => C.stats(C.render(px, w, h, p, { mask: scene.mask, expert, face: scene.face }), w, h);
+    const after = (p) => C.stats(C.render(px, w, h, p, { mask: scene.mask, expert, face: scene.face, areas: scene.areas }), w, h);
     // Very strong colour means the photo is finished already or close to it, so it gets no extra colour.
     // A night photo does not need a pure white, so it gets half the push.
     // Black and white photos get no colour work, and boosting colour would only strengthen a tint that is still there.
@@ -216,6 +277,7 @@
       if (style) add(extras, f.mono ? colourless(rule.style) : rule.style);
       if (!scene.mask) delete extras.backgroundBlur;
       add(p, extras);
+      reasons.push(...areaSteps(p, f, style ? 1.4 : polish, !(f.mono || rich || left > 0.15)));
       reasons.push(['Finishing touches: ' + rule.label, 'Local contrast, gentle colour and sharpening, in amounts that suit this kind of photo.', Object.keys(extras)]);
       out.push({ name, about, p, why: reasons });
     };
@@ -258,7 +320,7 @@
 
   // Make the plans, render them small, and ease off any that fail the over-editing checks.
   function versions(px, w, h, scene, expert) {
-    const f = measure(px, w, h, scene), extra = { mask: scene.mask, expert, face: scene.face };
+    const f = measure(px, w, h, scene), extra = { mask: scene.mask, expert, face: scene.face, areas: scene.areas };
     const list = plans(px, w, h, scene, f, expert).map((plan) => {
       let image, result;
       for (let i = 0; ; i++) {
@@ -293,6 +355,6 @@
     return people && ['product', 'food', 'document', 'other'].includes(kind) ? (people > 2 ? 'group' : 'portrait') : kind;
   }
 
-  const api = { SCENES, sceneKind, measure, versions, choose, tintRepair, check, soften, balance, lightColour, skinHue };
+  const api = { SCENES, OUTDOOR, MAYBE, outdoorAreas, greyLight, sceneKind, measure, versions, choose, tintRepair, check, soften, balance, lightColour, skinHue };
   if (typeof module !== 'undefined') module.exports = api; else root.Autopilot = api;
 })(this);

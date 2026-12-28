@@ -24,6 +24,7 @@
   details { background: #1d1f24; border-radius: 10px; padding: 10px 14px; margin: 14px 0; } summary { cursor: pointer; font-weight: 600; }
   .slider { display: grid; grid-template-columns: 150px 1fr 40px; gap: 8px; align-items: center; }
   .check { display: grid; grid-template-columns: 22px 1fr; gap: 6px; }
+  @media (pointer: coarse), (max-width: 600px) { button, select, .open, input[type=range], input[type=color] { min-height: 44px; } input[type=checkbox] { width: 24px; height: 24px; } }
   .swatch { height: 36px; border-radius: 6px; }
 </style>
 </head>
@@ -31,7 +32,7 @@
 <h1>Photo Coach</h1>
 <div id="drop">
   <p>Drop a photo here. It gets edited for you, start to finish. Your photo never leaves your computer.</p>
-  <label class="open">Choose a photo <input type="file" id="file" accept="image/*"></label>
+  <label class="open">Choose a photo <input type="file" id="file" accept="image/*,.heic,.heif"></label>
 </div>
 <p id="status" role="status"></p>
 <main id="work" hidden>
@@ -40,7 +41,8 @@
       <canvas id="after" aria-label="Edited photo. Hold to see the original."></canvas>
       <button id="save" class="main">Download</button><button id="compare">Hold to see the original</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="uncrop" hidden>Undo crop</button><br>
       <label>Size <select id="side"><option value="">Full size (best for print)</option><option value="1080">Instagram, 1080 px wide</option><option value="2048">Web, 2048 px wide</option></select></label>
-      <label>Format <select id="format"><option value="">Same as photo</option><option value="image/jpeg">JPG</option><option value="image/png">PNG</option><option value="image/webp">WebP</option></select></label>
+      <label>Format <select id="format"><option value="">Same as photo</option><option value="image/jpeg">JPG</option><option value="image/png">PNG</option><option value="image/webp">WebP</option></select></label><br>
+      <label id="placeBox" hidden><input type="checkbox" id="place"> Keep the place where it was taken (others can see it if you share the photo)</label>
     </figure>
     <section>
       <div id="verdict" hidden></div>
@@ -68,6 +70,12 @@
         <label class="slider"><span>Hue</span><input type="range" id="mix0" min="-100" max="100"></label>
         <label class="slider"><span>Saturation</span><input type="range" id="mix1" min="-100" max="100"></label>
         <label class="slider"><span>Lightness</span><input type="range" id="mix2" min="-100" max="100"></label>
+        <div id="areaBox" hidden><h2>One part of the photo</h2>
+        <label>Part <select id="area"></select></label>
+        <label class="slider"><span>Light</span><input type="range" id="areaLight" min="-100" max="100"></label>
+        <label class="slider"><span>Colour</span><input type="range" id="areaColour" min="-100" max="100"></label>
+        <label class="slider"><span>Warmth</span><input type="range" id="areaWarmth" min="-100" max="100"></label>
+        <label class="slider"><span>Clarity</span><input type="range" id="areaClarity" min="-100" max="100"></label></div>
         <h2>Shape</h2>
         <label class="slider"><span>Straighten</span><input type="range" id="angle" min="-15" max="15" step="0.5"></label>
         <label>Crop <select id="ratio"><option value="">Original</option><option value="1">Square 1:1</option><option value="0.8">Portrait 4:5</option><option value="0.5625">Story 9:16</option><option value="1.7778">Wide 16:9</option></select></label>
@@ -92,8 +100,9 @@
 <script src="fill.js"></script>
 <script src="expert.js"></script>
 <script src="autopilot.js"></script>
+<script src="exif.js"></script>
 <script type="module">
-import { analyze, personMask, erase } from './ai.js';
+import { openPhoto, analyze, personMask, landscapeAreas, erase } from './ai.js';
 
 const $ = (id) => document.getElementById(id);
 const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? '' });
@@ -111,7 +120,7 @@ const SLIDERS = [
 ];
 
 let original, base, view, paint, scene, crop, fileType, params, job = 0, pending = false;
-let shape, light, past = [], future = [], versions = [], chosen = 0, weights;
+let details, shape, light, past = [], future = [], versions = [], chosen = 0, weights;
 
 function preview(source) {
   const scale = Math.min(1, 900 / Math.max(source.width, source.height));
@@ -120,9 +129,26 @@ function preview(source) {
   return c;
 }
 
+const extra = (p) => ({ mask: scene.mask, light: p === params ? light : undefined, expert: scene.expert, face: scene.face, areas: scene.areas });
 function edited(source, p = params, words = true) {
   const data = read(source).getImageData(0, 0, source.width, source.height);
-  data.data.set(Coach.render(data.data, source.width, source.height, p, { mask: scene.mask, light: p === params ? light : undefined, expert: scene.expert, face: scene.face }));
+  data.data.set(Coach.render(data.data, source.width, source.height, p, extra(p)));
+  return finish(source, data, words);
+}
+
+// The same for the full-size photo, drawn in the background so the page does not freeze.
+async function editedFull(source) {
+  const data = read(source).getImageData(0, 0, source.width, source.height), { width: w, height: h } = source;
+  data.data.set(await new Promise((done, fail) => {
+    const worker = new Worker('worker.js');
+    worker.onmessage = (e) => { done(e.data); worker.terminate(); };
+    worker.onerror = (e) => { fail(new Error(e.message)); worker.terminate(); };
+    worker.postMessage({ px: data.data, w, h, p: params, extra: extra(params) });
+  }));
+  return finish(source, data, true);
+}
+
+function finish(source, data, words) {
   const full = canvas(source.width, source.height);
   read(full).putImageData(data, 0, 0);
   const out = cut(turn(full));
@@ -209,6 +235,8 @@ function syncControls() {
   for (const [key] of SLIDERS) { $(key).value = params[key]; $(key + '-value').textContent = params[key]; }
   for (const key of COLORS) $(key).value = params[key];
   (params.hsl[$('hue').value] ?? [0, 0, 0]).forEach((v, i) => { $('mix' + i).value = v; });
+  $('areaBox').hidden = !$('area').options.length;
+  if ($('area').value) for (const s of Coach.AREA_SLIDERS) $('area' + s).value = params[$('area').value + s];
   $('angle').value = shape.angle;
   $('ratio').value = shape.ratio;
 }
@@ -234,7 +262,7 @@ function listSuggestions() {
 async function autopilot(current) {
   const say = (text) => { $('status').textContent = text; };
   const pause = () => new Promise((done) => setTimeout(done, 30)); // lets the page show the message
-  say('Looking at your photo... The first time takes a minute or two, while about 160 MB of free AI models download.');
+  say('Looking at your photo... The first time takes a minute or two, while 60 to 100 MB of free AI models download.');
   await pause();
   const found = await analyze(view);
   if (current !== job) return;
@@ -243,6 +271,12 @@ async function autopilot(current) {
   scene.kind = found.scores ? Autopilot.sceneKind(found.scores, Coach.stats(px, view.width, view.height).sat, found.objects) : found.face ? 'portrait' : 'other';
   if (found.objects.some((o) => o.label === 'person')) {
     try { scene.mask = await personMask(view); } catch (error) { console.error(error); }
+  }
+  if ([...Autopilot.OUTDOOR, ...Autopilot.MAYBE].includes(scene.kind)) {
+    try {
+      scene.areas = Autopilot.outdoorAreas(scene.kind, await landscapeAreas(view));
+      for (const a in scene.areas) Object.assign(scene.areas[a], Coach.refineMask(px, view.width, view.height, scene.areas[a]));
+    } catch (error) { console.error(error); scene.failed.push('areas'); }
   }
   if (scene.mask) scene.mask = Coach.refineMask(px, view.width, view.height, scene.mask);
   if (scene.face) scene.face.spots = Coach.blemishes(px, view.width, view.height, scene.face.skin, scene.face.width);
@@ -267,6 +301,7 @@ async function autopilot(current) {
     button.onclick = () => use(i);
     return button;
   }));
+  $('area').replaceChildren(...Object.keys(scene.areas ?? {}).map((a) => Object.assign(make('option', { sky: 'Sky', plants: 'Trees and plants', water: 'Water', ground: 'Ground', mountain: 'Mountains and rocks', building: 'Buildings' }[a]), { value: a })));
   use(Autopilot.choose(versions));
   past = past.slice(-1); future = [];
   verdict(Coach.softness(px, view.width, view.height));
@@ -371,7 +406,7 @@ async function fillPainted() {
 
 async function remove() {
   const current = job;
-  $('status').textContent = 'Removing... The first time downloads a 37 MB model.';
+  $('status').textContent = 'Removing... The first time downloads about 65 MB.';
   const ok = await fillPainted();
   if (current !== job) return;
   if (!ok) { $('status').textContent = 'Paint over something first.'; return; }
@@ -413,6 +448,8 @@ for (const i of [0, 1, 2]) $('mix' + i).oninput = () => {
   params.hsl[$('hue').value] = [0, 1, 2].map((k) => +$('mix' + k).value);
   show();
 };
+$('area').onchange = syncControls;
+for (const s of Coach.AREA_SLIDERS) $('area' + s).oninput = () => { params[$('area').value + s] = +$('area' + s).value; show(); };
 $('angle').oninput = () => { shape.angle = +$('angle').value; show(); };
 $('ratio').onchange = () => { shape.ratio = $('ratio').value; commit(); show(); };
 $('flip').onclick = () => { shape.flip = !shape.flip; commit(); show(); };
@@ -480,13 +517,21 @@ document.ondrop = (e) => { e.preventDefault(); $('drop').classList.remove('over'
 async function open(file) {
   if (!file) return;
   const current = ++job;
+  let opened, bytes;
   try {
-    original = await createImageBitmap(file);
-  } catch {
-    $('status').textContent = 'That file could not be opened. Try a JPG, PNG or WebP photo.';
+    bytes = new Uint8Array(await file.arrayBuffer());
+    if (Exif.isHeic(bytes)) $('status').textContent = 'Opening an iPhone photo...';
+    opened = await openPhoto(file, bytes);
+  } catch (error) {
+    console.error(error);
+    $('status').textContent = 'That file could not be opened. Try a JPG, PNG, WebP or HEIC photo.';
     return;
   }
-  fileType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  if (current !== job) return;
+  original = opened;
+  details = Exif.find(bytes);
+  $('placeBox').hidden = !details; $('place').checked = false;
+  fileType = file.type === 'image/jpeg' || Exif.isHeic(bytes) ? 'image/jpeg' : 'image/png';
   base = canvas(original.width, original.height);
   read(base).drawImage(original, 0, 0);
   view = preview(base);
@@ -500,7 +545,7 @@ async function open(file) {
   $('work').hidden = false;
   versions = []; chosen = 0;
   $('verdict').hidden = true;
-  for (const id of ['versions', 'steps', 'extras']) $(id).replaceChildren();
+  for (const id of ['versions', 'steps', 'extras', 'area']) $(id).replaceChildren();
   past = [snapshot()]; future = [];
   syncControls(); drawBefore(); show();
 
@@ -516,10 +561,12 @@ async function open(file) {
 
 $('save').onclick = () => {
   const failed = () => { $('status').textContent = 'This photo is too large to save in this browser. Try a smaller size.'; };
+  const current = job;
   $('status').textContent = 'Preparing your photo...';
-  setTimeout(() => {
+  setTimeout(async () => {
     try {
-      let out = edited(base);
+      let out = await editedFull(base);
+      if (current !== job) return; // another photo was opened meanwhile
       const limit = +$('side').value;
       if (limit && out.width > limit) {
         const small = canvas(limit, (out.height * limit) / out.width), ctx = read(small);
@@ -532,8 +579,11 @@ $('save').onclick = () => {
         out = small;
       }
       const type = $('format').value || fileType;
-      out.toBlob((blob) => {
+      out.toBlob(async (blob) => {
         if (!blob) return failed();
+        if (details && type === 'image/jpeg') {
+          try { blob = new Blob([Exif.insert(new Uint8Array(await blob.arrayBuffer()), Exif.clean(details, out.width, out.height, $('place').checked))], { type }); } catch (error) { console.error(error); } // odd details: save without them
+        }
         const a = Object.assign(make('a'), { href: URL.createObjectURL(blob), download: 'edited.' + { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[type] });
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);

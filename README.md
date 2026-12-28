@@ -14,6 +14,8 @@ Every edit above was made by the app alone. Photo sources are listed under Credi
 
 - Recognises the kind of photo (portrait, food, sunset, night and more) and edits it to suit.
 - Fixes colour, brightness, contrast, haze and grain by measuring the photo.
+- Finds sky, plants, water, ground, mountains and buildings in outdoor photos and edits each on its own.
+- Opens iPhone photos (HEIC). Keeps the date and camera details when you save. The place is only kept if you tick a box.
 - Retouches faces gently: skin, eyes, teeth, under-eye shadows, red spots. Moles and scars stay. Face shape is never changed.
 - Makes several versions, checks each for over-editing, and picks one.
 - Lists every step with the reason. Untick a step to undo it.
@@ -37,11 +39,12 @@ python -m http.server 5288 --bind 127.0.0.1
 
 Then open http://127.0.0.1:5288 in Chrome or Edge.
 
-The first photo downloads about 160 MB of AI models, and removing something downloads 37 MB more. They are kept in the browser. Without internet, editing still works from measurements alone.
+The first photo downloads 60 to 100 MB of AI models, and removing something downloads about 65 MB more. They are kept in the browser. Without internet, editing still works from measurements alone.
 
 ## Limits
 
 - It can be too careful with dark photos, and it can call an edit finished when the original was better. Compare before you save.
+- It can mistake the kind of photo, and a strong orange tint can pass for a sunset. Untick a step or pick another version.
 - It cannot bring back detail from a blurred photo.
 - Tested in Chrome-based browsers only, not in Firefox or Safari.
 
@@ -51,6 +54,7 @@ The first photo downloads about 160 MB of AI models, and removing something down
 - `coach.js` measures and edits pixels
 - `expert.js`, `expert.bin` colour learned from a professional retoucher
 - `ai.js`, `scenes.json` the AI models
+- `exif.js` keeps the photo details, `worker.js` saves big photos without freezing the page
 - `fill.js` removal without AI, used as a backup
 - `test.js` run with `node test.js`
 
@@ -58,7 +62,9 @@ The first photo downloads about 160 MB of AI models, and removing something down
 
 - [Image-Adaptive 3D LUT](https://github.com/HuiZeng/Image-Adaptive-3DLUT), Apache-2.0. `expert.bin` is its sRGB model, converted to plain numbers.
 - [LaMa](https://huggingface.co/othytenk/lama-int4-int8), Apache-2.0
-- [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32), MIT
+- [TinyCLIP](https://huggingface.co/rub-1/TinyCLIP-ViT-8M-16-image-encoder-ONNX), MIT
+- [PP-MobileSeg](https://huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx), Apache-2.0
+- [libheif-js](https://github.com/catdad-experiments/libheif-js), LGPL-3.0, loaded from its own site only for iPhone photos
 - [MODNet](https://huggingface.co/Xenova/modnet), Apache-2.0
 - [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache-2.0
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime), MIT

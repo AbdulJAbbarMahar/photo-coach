@@ -131,6 +131,8 @@ Skin of every depth has nearly the same hue. It differs in how light and how sat
 
 44 finished photos were damaged on purpose (too dark, hazy, orange, blue, too bright) and then repaired by the app. The rules were tuned on 20 of them. On the other 24, new to the app, the first try came closer to the finished photo in 106 of 120 cases. That run also showed photos being mistaken for documents. After fixing that, it was 113 of 120. The current version gets 110 of 120 on a faster version of this test with smaller pictures, the same as the version before it.
 
+With area masks and the smaller scene model, 93 of 100 damaged copies of the 20 tuning photos came closer to the finished photo, against 94 before. The average distance was 13.2, against 13.0. So the masks do not raise this score; they were kept because skies, trees and hills can now be edited apart, and because a clear blue sky is no longer mistaken for blue light. Leaving the sky out of every light measurement was tried and made results worse, since red rocks then looked like orange light.
+
 Later, 50 ordinary online photos were edited by the app and judged by eye. What that taught, now built in: a night sky is blue and stays blue; orange lamps show on skin even when the photo as a whole looks balanced; rosy cheeks are not spots and rosy skin is not a colour fault; pure white must not turn grey; dark things in a well-lit photo stay dark; warming all food made good food photos worse.
 
 Average distance to the finished photo on those 24 (lower is better):

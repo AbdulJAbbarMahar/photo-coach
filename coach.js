@@ -5,7 +5,11 @@
   const hex = (c) => '#' + c.map((v) => Math.round(clamp(v)).toString(16).padStart(2, '0')).join('');
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 
-  const defaults = () => ({ black: 0, white: 255, gamma: 1, temp: 0, tint: 0, highlights: 0, shadows: 0,
+  // Parts of a landscape that can be edited on their own. Each has four sliders: skyLight, skyColour, skyWarmth, skyClarity, plantsLight, ...
+  const AREAS = ['sky', 'plants', 'water', 'ground', 'mountain', 'building'], AREA_SLIDERS = ['Light', 'Colour', 'Warmth', 'Clarity'];
+  const areaDefaults = Object.fromEntries(AREAS.flatMap((a) => AREA_SLIDERS.map((s) => [a + s, 0])));
+
+  const defaults = () => ({ ...areaDefaults, black: 0, white: 255, gamma: 1, temp: 0, tint: 0, highlights: 0, shadows: 0,
     contrast: 0, vibrance: 0, saturation: 0, shadowColor: '#1f3a5f', highlightColor: '#ffd9a0', grade: 0,
     subjectLight: 0, backgroundLight: 0, backgroundBlur: 0, sky: 0, vignette: 0, sharpen: 0,
     clarity: 0, texture: 0, dehaze: 0, noise: 0, skin: 0, newSky: 0, skyTop: '#2f6fb5', skyBottom: '#cfe4f5', hsl: {},
@@ -134,8 +138,8 @@
     return g.map((v) => v / l);
   }
 
-  // extra = { mask, light, expert, face }: subject mask, dodge-and-burn map, learned colour table, face-region maps.
-  function render(px, w, h, p, { mask, light, expert, face } = {}) {
+  // extra = { mask, light, expert, face, areas }: subject mask, dodge-and-burn map, learned colour table, face-region maps, landscape masks.
+  function render(px, w, h, p, { mask, light, expert, face, areas } = {}) {
     const out = new Uint8ClampedArray(px), size = Math.max(w, h);
     if (p.noise) denoise(out, w, h, p.noise / 100);
     const [gr, gg, gb] = whiteBalance(p.temp, p.tint);
@@ -145,6 +149,7 @@
     const sc = rgb(p.shadowColor), hc = rgb(p.highlightColor), top = rgb(p.skyTop), bottom = rgb(p.skyBottom);
     const sky = p.newSky ? skyMask(px, w, h) : null, mixing = Object.keys(p.hsl).length > 0;
     const haze = p.dehaze / 100, contrast = p.contrast / 100, grade = p.grade / 100, shadows = p.shadows / 100, highlights = p.highlights / 100;
+    const parts = AREAS.filter((a) => areas?.[a] && AREA_SLIDERS.some((s) => p[a + s])).map((a) => ({ m: areas[a], light: p[a + 'Light'] / 150, colour: p[a + 'Colour'] / 100, warmth: p[a + 'Warmth'] / 200, clarity: p[a + 'Clarity'] }));
     const learned = expert ? p.expert / 100 : 0, L = expert?.data, n = expert?.size, n2 = n * n, n3 = n2 * n;
     const soft = (a, b) => (b < 0.5 ? a - (1 - 2 * b) * a * (1 - a) : a + (2 * b - 1) * (Math.sqrt(a) - a));
     for (let y = 0, i = 0; y < h; y++) {
@@ -169,17 +174,20 @@
         const m = mask ? maskAt(mask, u, v) : 0;
         if (mask) gain += (m * p.subjectLight + (1 - m) * p.backgroundLight) / 150;
         if (light) gain += maskAt(light, u, v) * 0.5;
-        // The top gradient spares the subject, so heads against the sky do not go dark.
-        if (p.sky && v < 0.55) gain -= (p.sky / 100) * 0.45 * (1 - v / 0.55) * (1 - m);
+        let areaColour = 0, areaWarmth = 0; // darkening a sky leaves white clouds white
+        for (const a of parts) { const k = maskAt(a.m, u, v); gain += k * a.light * (a.light < 0 ? Math.min(1, (1 - l) * 5) : 1); areaColour += k * a.colour; areaWarmth += k * a.warmth; }
+        // The top gradient spares the subject, so heads against the sky do not go dark, and trees and mountains when the sky was found.
+        if (p.sky && v < 0.55) gain -= (p.sky / 100) * 0.45 * (1 - v / 0.55) * (1 - m) * (areas ? (areas.sky ? maskAt(areas.sky, u, v) : 0) : 1);
         if (p.vignette) gain -= (p.vignette / 100) * 0.6 * clamp(((u - 0.5) ** 2 + (v - 0.5) ** 2) * 2.4 - 0.2, 0, 1);
         if (contrast || lift || gain !== 1) {
           const curve = (c) => { const a = clamp((c + lift) * gain) / 255; return 255 * (a + contrast * (a * a * (3 - 2 * a) - a)); };
           r = curve(r); g = curve(g); b = curve(b);
         }
+        if (areaWarmth) { r *= 1 + areaWarmth; b *= 1 - areaWarmth; }
         l = lum(r, g, b);
         const max = Math.max(r, g, b), sat = max ? (max - Math.min(r, g, b)) / max : 0;
         // Vibrance lifts dull colours more than rich ones, which protects skin and skies.
-        const s = 1 + p.saturation / 100 + (p.vibrance / 100) * (1 - sat) + haze * 0.25;
+        const s = 1 + p.saturation / 100 + (p.vibrance / 100) * (1 - sat) + haze * 0.25 + (areaColour < 0 ? areaColour : areaColour * (1 - sat));
         if (s !== 1) { r = clamp(l + (r - l) * s); g = clamp(l + (g - l) * s); b = clamp(l + (b - l) * s); }
         if (haze) { const d = 1 - (50 * haze) / 255; r = clamp((r - 40 * haze) / d); g = clamp((g - 40 * haze) / d); b = clamp((b - 40 * haze) / d); }
         if (mixing) [r, g, b] = mix([r, g, b], p.hsl);
@@ -239,6 +247,17 @@
         out[i] += push; out[i + 1] += push; out[i + 2] += push;
       });
     }
+    const crisp = parts.filter((a) => a.clarity);
+    if (crisp.length) {
+      const wide = blurLight(out, w, h, Math.max(1, Math.round(size / 60)));
+      each((i, u, v) => {
+        let a = 0;
+        for (const part of crisp) a += (maskAt(part.m, u, v) * part.clarity) / 150;
+        if (!a) return;
+        const d = lum(out[i], out[i + 1], out[i + 2]) - wide[i >> 2], push = (a * d) / (1 + Math.abs(d) / 40);
+        out[i] += push; out[i + 1] += push; out[i + 2] += push;
+      });
+    }
     if (p.backgroundBlur && mask) {
       const wide = blur(out, w, h, Math.max(1, Math.round((size * p.backgroundBlur) / 6000)));
       each((i, u, v) => { const bg = 1 - maskAt(mask, u, v); for (let k = 0; k < 3; k++) out[i + k] += (wide[i + k] - out[i + k]) * bg; });
@@ -268,6 +287,34 @@
     for (let j = 0; j < n; j++) { a[j] = (mIM[j] - mI[j] * mM[j]) / (mII[j] - mI[j] ** 2 + 0.001); b[j] = mM[j] - a[j] * mI[j]; }
     const mA = mean(a), mB = mean(b);
     return { w, h, data: I.map((v, j) => clamp(mA[j] * v + mB[j], 0, 1)) };
+  }
+
+  // The landscape model names 150 kinds of thing (ADE20K order). These are the ones that make up each area.
+  const AREA_CLASSES = { sky: [2], plants: [4, 9, 17, 29, 66, 72], water: [21, 26, 60, 109, 113, 128], ground: [6, 11, 13, 46, 52, 54, 91, 94], mountain: [16, 34, 68], building: [0, 1, 25, 48, 61, 79, 84] };
+
+  // Turn the model's scores (150 maps of n by n) into soft masks for the areas that are really there.
+  // `sure` is how certain the model is inside the area: it is low for photos that are not landscapes at all.
+  function areaMasks(scores, n) {
+    const step = 2, side = n / step, total = side * side, groupOf = new Array(150).fill(AREAS.length), out = {};
+    AREAS.forEach((a, g) => { for (const c of AREA_CLASSES[a]) groupOf[c] = g; });
+    const best = Array.from({ length: AREAS.length + 1 }, () => new Float32Array(total).fill(-Infinity));
+    for (let c = 0; c < 150; c++) {
+      const to = best[groupOf[c]], from = c * n * n;
+      for (let y = 0, j = 0; y < side; y++) for (let x = 0, i = from + y * step * n; x < side; x++, j++, i += step) if (scores[i] > to[j]) to[j] = scores[i];
+    }
+    AREAS.forEach((a, g) => {
+      const data = new Float32Array(total);
+      let share = 0, inside = 0, sure = 0;
+      for (let j = 0; j < total; j++) {
+        let rest = -Infinity;
+        for (let k = 0; k < best.length; k++) if (k !== g && best[k][j] > rest) rest = best[k][j];
+        const v = data[j] = 1 / (1 + Math.exp(rest - best[g][j]));
+        share += v;
+        if (v > 0.5) { inside++; sure += v; }
+      }
+      if (share / total > 0.03 && sure / inside > 0.8) out[a] = { w: side, h: side, data, share: share / total, sure: sure / inside };
+    });
+    return out;
   }
 
   // Red spots on skin, as a soft map. A spot must be redder than the skin around it, small and roundish.
@@ -477,6 +524,6 @@
     ];
   }
 
-  const api = { defaults, horizon, refineMask, blemishes, softness, whiteBalance, maskAt, blur, isSkin, lum, render, stats, suggest, gradients, distractions, thirdsCrop, skyMask, tilt, noiseLevel, HUES };
+  const api = { AREAS, AREA_SLIDERS, areaMasks, defaults, horizon, refineMask, blemishes, softness, whiteBalance, maskAt, blur, isSkin, lum, render, stats, suggest, gradients, distractions, thirdsCrop, skyMask, tilt, noiseLevel, HUES };
   if (typeof module !== 'undefined') module.exports = api; else root.Coach = api;
 })(this);

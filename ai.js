@@ -7,7 +7,8 @@ const FILES = {
   detector: PIPE + 'ObjectDetector-EfficientDet-Lite0/resolve/main/efficientdet_lite0_float32.tflite',
   segmenter: PIPE + 'ImageSegmenter-DeepLab-V3/resolve/main/deeplab_v3.tflite',
   faces: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-  scene: HUB + 'Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx',
+  scene: HUB + 'rub-1/TinyCLIP-ViT-8M-16-image-encoder-ONNX/resolve/2cf4bbbf7a1e30e05f54b2cf1d5e4340bd1bb73d/onnx/vision_model_quantized.onnx',
+  areas: HUB + 'srom5/pp-mobileseg-base-ade20k-onnx/resolve/3d2263fef56e6e9ad46292c76df5bde354ff9261/pp-mobileseg-base.onnx',
   person: HUB + 'Xenova/modnet/resolve/main/onnx/model_quantized.onnx',
   eraser: HUB + 'othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx',
 };
@@ -35,13 +36,14 @@ const task = (key, type, options) => once(key, async () => {
   const [{ lib, files }, modelAssetBuffer] = await Promise.all([vision(), download(FILES[key])]);
   return lib[type].createFromOptions(files, { baseOptions: { modelAssetBuffer }, runningMode: 'IMAGE', ...options });
 });
-const runtime = () => once('runtime', async () => {
-  const ort = await import(ORT + 'ort.webgpu.min.mjs');
+// The version that can use the graphics card is twice as big, so it is only loaded for the eraser, which needs it.
+const runtime = (kind = 'wasm') => once('runtime-' + kind, async () => {
+  const ort = await import(`${ORT}ort.${kind}.min.mjs`);
   ort.env.wasm.wasmPaths = ORT;
   return ort;
 });
-const session = (key, options) => once(key, async () => {
-  const [ort, file] = await Promise.all([runtime(), download(FILES[key])]);
+const session = (key, options, kind) => once(key, async () => {
+  const [ort, file] = await Promise.all([runtime(kind), download(FILES[key])]);
   return ort.InferenceSession.create(file, options);
 });
 
@@ -79,9 +81,21 @@ async function findSubject(canvas) {
 async function sceneScores(canvas) {
   const [ort, model, scenes] = await Promise.all([runtime(), session('scene'), once('scenes', async () => (await fetch('scenes.json')).json())]);
   const side = Math.min(canvas.width, canvas.height), crop = [(canvas.width - side) / 2, (canvas.height - side) / 2, side, side];
-  const input = tensor(ort, draw(canvas, 224, 224, crop), 224, 224, [0.48145466, 0.4578275, 0.40821073], [0.26862954, 0.26130258, 0.27577711]);
-  const { image_embeds } = await model.run({ pixel_values: input }), v = image_embeds.data, n = Math.hypot(...v);
-  return Object.fromEntries(Object.entries(scenes).map(([k, words]) => [k, words.reduce((a, x, i) => a + (x * v[i]) / n, 0)]));
+  const px = draw(canvas, 224, 224, crop), look = async (pixels) => {
+    const input = tensor(ort, pixels, 224, 224, [0.48145466, 0.4578275, 0.40821073], [0.26862954, 0.26130258, 0.27577711]);
+    const { image_embeds } = await model.run({ pixel_values: input }), v = image_embeds.data, n = Math.hypot(...v);
+    return Object.fromEntries(Object.entries(scenes).map(([k, words]) => [k, words.reduce((a, x, i) => a + (x * v[i]) / n, 0)]));
+  };
+  const first = await look(px);
+  // An orange colour cast looks like a sunset. A real sunset still looks like one when the cast is taken out.
+  return first.sunset === Math.max(...Object.values(first)) ? look(globalThis.Autopilot.greyLight(px)) : first;
+}
+
+// Soft masks of sky, plants, water, ground, mountains and buildings. Coach.areaMasks turns the model's scores into masks.
+export async function landscapeAreas(canvas) {
+  const [ort, model] = await Promise.all([runtime(), session('areas')]), n = 512;
+  const out = await model.run({ [model.inputNames[0]]: tensor(ort, draw(canvas, n, n), n, n, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]) });
+  return globalThis.Coach.areaMasks(out[model.outputNames[0]].data, n);
 }
 
 // A finer cut-out of people, including hair.
@@ -143,9 +157,22 @@ export async function analyze(canvas) {
   return { ...found, objects: found.objects ?? [], failed };
 }
 
+// Open a photo. iPhone photos (HEIC) are decoded here when the browser cannot do it.
+export async function openPhoto(file, bytes) {
+  try { return await createImageBitmap(file); } catch (error) {
+    if (!globalThis.Exif.isHeic(bytes)) throw error;
+    const { default: start } = await import('https://cdn.jsdelivr.net/npm/libheif-js@1.19.8/libheif-wasm/libheif-bundle.mjs');
+    const [image] = new (await start()).HeifDecoder().decode(bytes);
+    if (!image) throw error;
+    const picture = new ImageData(image.get_width(), image.get_height());
+    await new Promise((done, fail) => image.display(picture, (ok) => (ok ? done() : fail(error))));
+    return createImageBitmap(picture);
+  }
+}
+
 // Fill the hole in a square picture. Both canvases are 512 by 512; any painted pixel in `holes` counts.
 export async function erase(picture, holes) {
-  const [ort, model] = await Promise.all([runtime(), session('eraser', { executionProviders: navigator.gpu ? ['webgpu', 'wasm'] : ['wasm'], extra: { session: { disable_quant_qdq: '1' } } })]);
+  const [ort, model] = await Promise.all([runtime('webgpu'), session('eraser', { executionProviders: navigator.gpu ? ['webgpu', 'wasm'] : ['wasm'], extra: { session: { disable_quant_qdq: '1' } } }, 'webgpu')]);
   const n = 512, painted = draw(holes, n, n), mask = Float32Array.from({ length: n * n }, (_, i) => (painted[i * 4 + 3] > 0 ? 1 : 0));
   const { output } = await model.run({ image: tensor(ort, draw(picture, n, n), n, n, [0, 0, 0], [1, 1, 1]), mask: new ort.Tensor('float32', mask, [1, 1, n, n]) });
   const v = await output.getData(), out = new ImageData(n, n);
