@@ -1,0 +1,65 @@
+# Photo Coach
+
+Drop a photo in. It gets edited for you, start to finish, and tells you when it is done. Free, open source, no account. Your photo never leaves your computer.
+
+![Four photos before and after. The app made every edit itself.](examples.jpg)
+
+Every edit above was made by the app alone. Photo sources are listed under Credits.
+
+## What it does
+
+- Recognises the kind of photo (portrait, food, sunset, night and more) and edits it to suit.
+- Fixes colour, brightness, contrast, haze and grain by measuring the photo.
+- Retouches faces gently: skin, eyes, teeth, under-eye shadows, red spots. Moles and scars stay. Face shape is never changed.
+- Makes several versions, checks each for over-editing, and picks one.
+- Lists every step with the reason. Untick a step to undo it.
+- Says so when a photo cannot be saved, for example when it is out of focus.
+- Removes things or people you paint over.
+- Sliders, colour mixer, crop, text and looks are there if you want them.
+
+[GUIDE.md](GUIDE.md) holds the editing research behind it, with sources, test results and limits.
+
+## Run it
+
+Download it with the green **Code** button, then **Download ZIP**, and unzip it.
+
+On Windows, double-click `start.bat`. It needs [Python](https://www.python.org/downloads/).
+
+Anywhere else, run a small web server in this folder (browsers block AI models on double-clicked files):
+
+```
+python -m http.server 5288 --bind 127.0.0.1
+```
+
+Then open http://127.0.0.1:5288 in Chrome or Edge.
+
+The first photo downloads about 160 MB of AI models, and removing something downloads 37 MB more. They are kept in the browser. Without internet, editing still works from measurements alone.
+
+## Limits
+
+- It can be too careful with dark photos, and it can call an edit finished when the original was better. Compare before you save.
+- It cannot bring back detail from a blurred photo.
+- Tested in Chrome-based browsers only, not in Firefox or Safari.
+
+## Files
+
+- `autopilot.js` decides what a photo needs
+- `coach.js` measures and edits pixels
+- `expert.js`, `expert.bin` colour learned from a professional retoucher
+- `ai.js`, `scenes.json` the AI models
+- `fill.js` removal without AI, used as a backup
+- `test.js` run with `node test.js`
+
+## Credits
+
+- [Image-Adaptive 3D LUT](https://github.com/HuiZeng/Image-Adaptive-3DLUT), Apache-2.0. `expert.bin` is its sRGB model, converted to plain numbers.
+- [LaMa](https://huggingface.co/othytenk/lama-int4-int8), Apache-2.0
+- [CLIP](https://huggingface.co/Xenova/clip-vit-base-patch32), MIT
+- [MODNet](https://huggingface.co/Xenova/modnet), Apache-2.0
+- [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache-2.0
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime), MIT
+- Example photos, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), cropped and edited by Photo Coach: ["The Mild Enthusiast (L)"](https://www.flickr.com/photos/djkeino/6966986463) by Kazuhiro Keino, [untitled dog](https://www.flickr.com/photos/cambalache/2526291303) by Iván Santiesteban, [IMG_2161](https://www.flickr.com/photos/23522410@N08/3469217709) by missvancamp, [Cessna 150 lands at Santa Barbara](https://www.flickr.com/photos/n28307/13926951257) by Glenn Beltz
+
+## License
+
+MIT, except `expert.bin`, which is Apache-2.0 (see [LICENSE-APACHE.txt](LICENSE-APACHE.txt)), and the example photos.

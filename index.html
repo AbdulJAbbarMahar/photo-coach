@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Coach</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 1200px; margin: auto; padding: 16px; background: #17181c; color: #eee; }
+  h1 { margin: 0; } h2 { font-size: 18px; margin: 18px 0 6px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px; align-items: start; }
+  figure { margin: 0; } canvas { max-width: 100%; border-radius: 8px; display: block; }
+  #after { max-height: 72vh; margin: auto; touch-action: manipulation; } #before { cursor: crosshair; touch-action: none; }
+  li { list-style: none; background: #23252b; border-radius: 8px; padding: 10px; margin: 8px 0; }
+  ul { padding: 0; margin: 0; } small { display: block; color: #b9bcc6; }
+  button, .open { font: inherit; padding: 8px 16px; cursor: pointer; margin: 4px 4px 4px 0; border-radius: 8px; border: 1px solid #555b68; background: #2c2f37; color: #eee; }
+  .main, .open { background: #ffd166; color: #1b1b1b; border-color: #ffd166; font-weight: 600; }
+  .open { display: inline-block; } .open input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  :focus-visible, .open:focus-within { outline: 3px solid #7cc4ff; outline-offset: 2px; }
+  #drop { border: 2px dashed #555b68; border-radius: 12px; padding: 20px; text-align: center; margin: 14px 0; } #drop.over { border-color: #ffd166; }
+  #versions { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; }
+  #versions button { padding: 6px; margin: 0; flex: 0 0 auto; } #versions canvas { width: 110px; border-radius: 6px; }
+  #versions [aria-pressed=true] { border-color: #ffd166; box-shadow: 0 0 0 2px #ffd166; }
+  #verdict { background: #1f3326; border-radius: 10px; padding: 12px 14px; } #verdict.warn { background: #3a3120; } #verdict p { margin: 4px 0; }
+  details { background: #1d1f24; border-radius: 10px; padding: 10px 14px; margin: 14px 0; } summary { cursor: pointer; font-weight: 600; }
+  .slider { display: grid; grid-template-columns: 150px 1fr 40px; gap: 8px; align-items: center; }
+  .check { display: grid; grid-template-columns: 22px 1fr; gap: 6px; }
+  .swatch { height: 36px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>Photo Coach</h1>
+<div id="drop">
+  <p>Drop a photo here. It gets edited for you, start to finish. Your photo never leaves your computer.</p>
+  <label class="open">Choose a photo <input type="file" id="file" accept="image/*"></label>
+</div>
+<p id="status" role="status"></p>
+<main id="work" hidden>
+  <div class="cols">
+    <figure>
+      <canvas id="after" aria-label="Edited photo. Hold to see the original."></canvas>
+      <button id="save" class="main">Download</button><button id="compare">Hold to see the original</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="uncrop" hidden>Undo crop</button><br>
+      <label>Size <select id="side"><option value="">Full size (best for print)</option><option value="1080">Instagram, 1080 px wide</option><option value="2048">Web, 2048 px wide</option></select></label>
+      <label>Format <select id="format"><option value="">Same as photo</option><option value="image/jpeg">JPG</option><option value="image/png">PNG</option><option value="image/webp">WebP</option></select></label>
+    </figure>
+    <section>
+      <div id="verdict" hidden></div>
+      <h2>Prefer another version?</h2><div id="versions"></div>
+      <h2>What was done, and why</h2><ul id="steps"></ul>
+      <div id="extras"></div>
+    </section>
+  </div>
+  <details id="eraser"><summary>Remove something or someone</summary>
+    <p>Paint over anything you want gone, then press Remove.</p>
+    <canvas id="before" aria-label="Photo to paint on. Drag over something to remove it."></canvas>
+    <label>Brush size <input type="range" id="brush" min="5" max="80" value="25"></label>
+    <label>Brush does <select id="mode"><option value="remove">Mark for removal</option><option value="1">Dodge (lighten)</option><option value="-1">Burn (darken)</option></select></label><br>
+    <button id="remove" class="main">Remove painted area</button><button id="clear">Clear paint</button><button id="restore">Bring back removed things</button><button id="unpaint">Clear dodge and burn</button>
+  </details>
+  <details><summary>Change things by hand</summary>
+    <div class="cols">
+      <section><h2>Looks</h2><div id="looks"></div><button id="reset">Reset all edits</button><h2>Learn how to do it yourself</h2><ul id="list"></ul><div id="colors"></div></section>
+      <section><h2>Sliders</h2><div id="sliders"></div>
+        <label>Grade shadows <input type="color" id="shadowColor"></label>
+        <label>Grade highlights <input type="color" id="highlightColor"></label><br>
+        <label>Sky top <input type="color" id="skyTop"></label> <label>Sky bottom <input type="color" id="skyBottom"></label>
+        <h2>Colour mixer</h2>
+        <label>Colour <select id="hue"></select></label>
+        <label class="slider"><span>Hue</span><input type="range" id="mix0" min="-100" max="100"></label>
+        <label class="slider"><span>Saturation</span><input type="range" id="mix1" min="-100" max="100"></label>
+        <label class="slider"><span>Lightness</span><input type="range" id="mix2" min="-100" max="100"></label>
+        <h2>Shape</h2>
+        <label class="slider"><span>Straighten</span><input type="range" id="angle" min="-15" max="15" step="0.5"></label>
+        <label>Crop <select id="ratio"><option value="">Original</option><option value="1">Square 1:1</option><option value="0.8">Portrait 4:5</option><option value="0.5625">Story 9:16</option><option value="1.7778">Wide 16:9</option></select></label>
+        <button id="flip">Flip</button>
+        <h2>Add text</h2>
+        <label>Words <input id="words" maxlength="80"></label>
+        <label>Colour <input type="color" id="textColor" value="#ffffff"></label>
+        <label class="slider"><span>Size</span><input type="range" id="textSize" min="3" max="20" value="8"></label>
+        <label class="slider"><span>Height on photo</span><input type="range" id="textY" min="8" max="92" value="85"></label>
+      </section>
+    </div>
+  </details>
+</main>
+<script>
+  // Browsers block AI code on double-clicked files, so say what to do instead of failing silently.
+  if (location.protocol === 'file:') {
+    document.getElementById('status').textContent = 'This page was opened as a file, so it cannot work. Close it and double-click start.bat in the same folder (on Mac or Linux, see README.md).';
+    document.getElementById('drop').hidden = true;
+  }
+</script>
+<script src="coach.js"></script>
+<script src="fill.js"></script>
+<script src="expert.js"></script>
+<script src="autopilot.js"></script>
+<script type="module">
+import { analyze, personMask, erase } from './ai.js';
+
+const $ = (id) => document.getElementById(id);
+const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? '' });
+const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) });
+const read = (c) => c.getContext('2d', { willReadFrequently: true });
+const COLORS = ['shadowColor', 'highlightColor', 'skyTop', 'skyBottom'];
+const SLIDERS = [
+  ['black', 'Black point', 0, 100], ['white', 'White point', 155, 255], ['gamma', 'Middle brightness', 0.5, 2, 0.01],
+  ['highlights', 'Highlights', -100, 100], ['shadows', 'Shadows', -100, 100], ['contrast', 'Contrast', -50, 100],
+  ['temp', 'Temperature', -60, 60], ['tint', 'Tint', -40, 40], ['vibrance', 'Vibrance', -100, 100], ['saturation', 'Saturation', -100, 100],
+  ['grade', 'Colour grade', 0, 100], ['subjectLight', 'Subject light (mask)', -100, 100], ['backgroundLight', 'Background light (mask)', -100, 100],
+  ['backgroundBlur', 'Background blur (mask)', 0, 100], ['sky', 'Top gradient', 0, 100], ['vignette', 'Vignette', 0, 100], ['sharpen', 'Sharpen', 0, 100],
+  ['clarity', 'Clarity', -100, 100], ['texture', 'Texture', -100, 100], ['dehaze', 'Dehaze', 0, 100], ['noise', 'Noise reduction', 0, 100],
+  ['skin', 'Skin smoothing', 0, 100], ['spots', 'Heal red spots', 0, 100], ['eyes', 'Brighten eyes', 0, 100], ['teeth', 'Whiten teeth', 0, 100], ['underEye', 'Under-eye shadows', 0, 100], ['newSky', 'Replace sky', 0, 100], ['expert', 'Learned professional colour', 0, 100],
+];
+
+let original, base, view, paint, scene, crop, fileType, params, job = 0, pending = false;
+let shape, light, past = [], future = [], versions = [], chosen = 0, weights;
+
+function preview(source) {
+  const scale = Math.min(1, 900 / Math.max(source.width, source.height));
+  const c = canvas(source.width * scale, source.height * scale);
+  read(c).drawImage(source, 0, 0, c.width, c.height);
+  return c;
+}
+
+function edited(source, p = params, words = true) {
+  const data = read(source).getImageData(0, 0, source.width, source.height);
+  data.data.set(Coach.render(data.data, source.width, source.height, p, { mask: scene.mask, light: p === params ? light : undefined, expert: scene.expert, face: scene.face }));
+  const full = canvas(source.width, source.height);
+  read(full).putImageData(data, 0, 0);
+  const out = cut(turn(full));
+  return words ? decorate(out) : out;
+}
+
+// Straighten and flip, zooming just enough that no empty corners show.
+function turn(c) {
+  if (!shape.angle && !shape.flip) return c;
+  const out = canvas(c.width, c.height), ctx = read(out), a = (shape.angle * Math.PI) / 180;
+  const zoom = Math.cos(Math.abs(a)) + Math.max(c.width / c.height, c.height / c.width) * Math.sin(Math.abs(a));
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate(a);
+  ctx.scale(shape.flip ? -zoom : zoom, zoom);
+  ctx.drawImage(c, -c.width / 2, -c.height / 2);
+  return out;
+}
+
+function cut(c) {
+  let r = crop ?? { x: 0, y: 0, w: 1, h: 1 };
+  let x = r.x * c.width, y = r.y * c.height, w = r.w * c.width, h = r.h * c.height;
+  const ratio = +shape.ratio;
+  if (ratio) {
+    const nw = Math.min(w, h * ratio), nh = nw / ratio;
+    x += (w - nw) / 2; y += (h - nh) / 2; w = nw; h = nh;
+  }
+  if (w === c.width && h === c.height) return c;
+  const out = canvas(w, h);
+  read(out).drawImage(c, x, y, w, h, 0, 0, out.width, out.height);
+  return out;
+}
+
+function decorate(c) {
+  const words = $('words').value;
+  if (!words) return c;
+  const ctx = read(c);
+  ctx.font = `bold ${Math.round((c.width * $('textSize').value) / 100)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(0,0,0,.6)';
+  ctx.shadowBlur = c.width / 150;
+  ctx.fillStyle = $('textColor').value;
+  ctx.fillText(words, c.width / 2, (c.height * $('textY').value) / 100, c.width * 0.94);
+  return c;
+}
+
+const snapshot = () => JSON.stringify({ params, crop, shape, chosen });
+function commit() {
+  const now = snapshot();
+  if (past.at(-1) !== now) { past.push(now); future = []; }
+}
+function restore(state) {
+  ({ params, crop, shape, chosen } = JSON.parse(state));
+  syncControls(); listSteps(); show();
+}
+
+function show() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    display(edited(view));
+    $('uncrop').hidden = !crop;
+  });
+}
+
+function display(c) {
+  const after = $('after');
+  after.width = c.width; after.height = c.height;
+  read(after).drawImage(c, 0, 0);
+}
+
+function drawBefore() {
+  const before = $('before');
+  before.width = view.width; before.height = view.height;
+  const ctx = read(before);
+  ctx.drawImage(base, 0, 0, before.width, before.height);
+  ctx.globalAlpha = 0.5;
+  ctx.drawImage(paint, 0, 0);
+  ctx.globalAlpha = 1;
+}
+
+function syncControls() {
+  for (const [key] of SLIDERS) { $(key).value = params[key]; $(key + '-value').textContent = params[key]; }
+  for (const key of COLORS) $(key).value = params[key];
+  (params.hsl[$('hue').value] ?? [0, 0, 0]).forEach((v, i) => { $('mix' + i).value = v; });
+  $('angle').value = shape.angle;
+  $('ratio').value = shape.ratio;
+}
+
+function listSuggestions() {
+  const px = read(view).getImageData(0, 0, view.width, view.height).data;
+  const all = Coach.suggest(px, view.width, view.height, scene.mask, scene.objects);
+  $('list').replaceChildren(...all.map((s) => {
+    const li = make('li'), button = make('button', s.remove ? 'Remove it' : 'Apply');
+    button.onclick = () => {
+      if (s.remove) return removeBox(s.remove);
+      if (s.crop) crop = s.crop; else if (s.straighten) shape.angle = s.straighten; else Object.assign(params, s.set);
+      commit(); syncControls(); show();
+    };
+    li.append(make('strong', s.title), make('small', 'Why: ' + s.why), make('small', 'By hand in Photoshop: ' + s.how), button);
+    return li;
+  }));
+  return all;
+}
+
+// Look at the photo, make several finished versions, pick one, and say what was done.
+// Every AI part is optional: whatever does not load is skipped, and the measured edits still work.
+async function autopilot(current) {
+  const say = (text) => { $('status').textContent = text; };
+  const pause = () => new Promise((done) => setTimeout(done, 30)); // lets the page show the message
+  say('Looking at your photo... The first time takes a minute or two, while about 160 MB of free AI models download.');
+  await pause();
+  const found = await analyze(view);
+  if (current !== job) return;
+  const px = read(view).getImageData(0, 0, view.width, view.height).data;
+  scene = { objects: found.objects, mask: found.mask, face: found.face, failed: found.failed };
+  scene.kind = found.scores ? Autopilot.sceneKind(found.scores, Coach.stats(px, view.width, view.height).sat, found.objects) : found.face ? 'portrait' : 'other';
+  if (found.objects.some((o) => o.label === 'person')) {
+    try { scene.mask = await personMask(view); } catch (error) { console.error(error); }
+  }
+  if (scene.mask) scene.mask = Coach.refineMask(px, view.width, view.height, scene.mask);
+  if (scene.face) scene.face.spots = Coach.blemishes(px, view.width, view.height, scene.face.skin, scene.face.width);
+  try {
+    weights ??= new Float32Array(await (await fetch('expert.bin')).arrayBuffer());
+    scene.expert = Expert.table(px, view.width, view.height, weights);
+  } catch (error) { console.error(error); scene.failed.push('expert'); }
+  if (current !== job) return;
+  say('Editing...');
+  await pause();
+  const k = Math.min(1, 360 / Math.max(view.width, view.height)), small = canvas(view.width * k, view.height * k), ctx = read(small);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(view, 0, 0, small.width, small.height);
+  const { facts, list } = Autopilot.versions(ctx.getImageData(0, 0, small.width, small.height).data, small.width, small.height, scene, scene.expert);
+  scene.facts = facts;
+  versions = list;
+  $('versions').replaceChildren(...versions.map((v, i) => {
+    const button = make('button'), c = canvas(small.width, small.height);
+    read(c).putImageData(new ImageData(new Uint8ClampedArray(v.image), small.width, small.height), 0, 0);
+    button.title = v.about;
+    button.append(c, make('div', v.name));
+    button.onclick = () => use(i);
+    return button;
+  }));
+  use(Autopilot.choose(versions));
+  past = past.slice(-1); future = [];
+  verdict(Coach.softness(px, view.width, view.height));
+  listSuggestions(); extras();
+  say(scene.failed.length ? 'Some AI parts could not load (are you online?), so this edit uses measurements only for those.' : '');
+}
+
+function use(i) {
+  chosen = i;
+  params = structuredClone(versions[i].p);
+  commit(); syncControls(); listSteps(); show();
+}
+
+// Each step can be switched off and on again.
+function listSteps() {
+  const v = versions[chosen];
+  [...$('versions').children].forEach((b, i) => b.setAttribute('aria-pressed', i === chosen));
+  if (!v) return $('steps').replaceChildren();
+  const plain = Coach.defaults(), steps = v.why.filter(([, , keys]) => keys.some((k) => v.p[k] !== plain[k]));
+  $('steps').replaceChildren(...(steps.length ? steps : [['Nothing changed', 'This is the photo as you opened it.', []]]).map(([title, why, keys]) => {
+    const li = make('li'), label = make('label'), box = make('input'), text = make('span');
+    label.className = 'check';
+    Object.assign(box, { type: 'checkbox', checked: keys.some((k) => params[k] !== plain[k]), disabled: !keys.length });
+    box.onchange = () => {
+      for (const k of keys) params[k] = box.checked ? v.p[k] : plain[k];
+      commit(); syncControls(); show();
+    };
+    text.append(make('strong', title), make('small', why));
+    label.append(box, text); li.append(label);
+    return li;
+  }));
+}
+
+// Say plainly that the photo is finished, or what no editing can repair.
+function verdict(soft) {
+  const v = versions[chosen], f = scene.facts, limits = [], box = $('verdict');
+  if (soft > 0.7) limits.push('The photo is out of focus or shaken. Sharpening cannot bring back detail that was never captured, so take it again if you can.');
+  if (f.white > 0.08 && f.kind !== 'product' && f.kind !== 'document') limits.push('Large areas are pure white. Whatever was there is not in the file any more.');
+  if (v.tint) limits.push(`Some ${v.tint} light is left. Taking all of it out would make other colours look wrong.`);
+  if (Math.max(base.width, base.height) < 900) limits.push('The photo is small. It is fine on a phone but will look soft in print.');
+  const failed = v.tests.filter((t) => !t.ok);
+  box.hidden = false;
+  box.className = limits.length || failed.length ? 'warn' : '';
+  box.replaceChildren(make('strong', limits.length ? 'Done. This is as good as this photo gets.' : failed.length ? `Done, but compare it with the original. If you like that better, pick ${v.name === 'Gentle' ? 'Original' : 'Gentle or Original'}.` : 'Done. Your photo is finished, leave it here.'),
+    make('p', `Treated as: ${Autopilot.SCENES[f.kind].label}.`), ...limits.map((t) => make('p', t)),
+    make('p', 'Checked for over-editing: ' + v.tests.map((t) => (t.ok ? '✓ ' : '⚠ ') + t.name.toLowerCase()).join(', ') + '.'));
+}
+
+// Changes to what is in the picture are offered, not made: only you know who or what matters.
+function extras() {
+  const all = Coach.suggest(read(view).getImageData(0, 0, view.width, view.height).data, view.width, view.height, scene.mask, scene.objects).filter((s) => s.remove || s.crop || s.straighten);
+  $('extras').replaceChildren(...(all.length ? [make('h2', 'Optional, one click')] : []), ...all.map((s) => {
+    const button = make('button', s.title);
+    button.title = s.why;
+    button.onclick = () => { if (s.remove) return removeBox(s.remove); if (s.crop) crop = s.crop; else shape.angle = s.straighten; commit(); syncControls(); show(); };
+    return button;
+  }));
+}
+
+// Fill the painted area of the full-size photo. `paint` is at preview size.
+async function fillPainted() {
+  const k = base.width / view.width, alpha = read(paint).getImageData(0, 0, paint.width, paint.height).data;
+  let x0 = paint.width, y0 = paint.height, x1 = -1, y1 = -1;
+  for (let i = 3; i < alpha.length; i += 4) {
+    if (!alpha[i]) continue;
+    const x = (i >> 2) % paint.width, y = Math.floor((i >> 2) / paint.width);
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  if (x1 < 0) return false;
+  // A square around the hole with room for the model to see what surrounds it.
+  const side = Math.min(paint.width, paint.height, Math.max(x1 - x0, y1 - y0) * 2 + 60);
+  const clampTo = (v, max) => Math.max(0, Math.min(max, v));
+  let left = clampTo((x0 + x1 - side) / 2, paint.width - side), top = clampTo((y0 + y1 - side) / 2, paint.height - side), w = side, h = side;
+  if (x1 - x0 > side || y1 - y0 > side) { left = 0; top = 0; w = paint.width; h = paint.height; }
+  const n = 512, small = canvas(n, n), holes = canvas(n, n);
+  read(small).imageSmoothingQuality = 'high';
+  read(small).drawImage(base, left * k, top * k, w * k, h * k, 0, 0, n, n);
+  read(holes).drawImage(paint, left, top, w, h, 0, 0, n, n);
+  let filled;
+  try {
+    filled = await erase(small, holes);
+  } catch (error) {
+    console.error(error); // no AI: copy matching texture from the rest of the photo instead
+    filled = read(small).getImageData(0, 0, n, n);
+    const painted = read(holes).getImageData(0, 0, n, n).data;
+    filled.data.set(Fill.inpaint(filled.data, Uint8Array.from({ length: n * n }, (_, i) => (painted[i * 4 + 3] > 0 ? 1 : 0)), n, n));
+  }
+  read(small).putImageData(filled, 0, 0);
+  // shortcut: the filled part has at most 512 px of detail, so very large removals look soft in print; tile the fill if that matters.
+  // Keep only the painted pixels of the filled patch, so the rest stays at full quality.
+  const patch = canvas(w * k, h * k), ctx = read(patch);
+  ctx.filter = `blur(${Math.max(1, k)}px)`;
+  ctx.drawImage(paint, left, top, w, h, 0, 0, patch.width, patch.height);
+  ctx.drawImage(paint, left, top, w, h, 0, 0, patch.width, patch.height);
+  ctx.filter = 'none';
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, 0, 0, patch.width, patch.height);
+  read(base).drawImage(patch, left * k, top * k);
+  return true;
+}
+
+async function remove() {
+  const current = job;
+  $('status').textContent = 'Removing... The first time downloads a 37 MB model.';
+  const ok = await fillPainted();
+  if (current !== job) return;
+  if (!ok) { $('status').textContent = 'Paint over something first.'; return; }
+  read(paint).clearRect(0, 0, paint.width, paint.height);
+  view = preview(base); drawBefore(); show();
+  await refind(current);
+  $('status').textContent = 'Removed.';
+}
+
+// After the picture itself changed: find objects again, but keep the edit the user is looking at.
+async function refind(current) {
+  const found = await analyze(view);
+  if (current !== job) return;
+  scene.objects = found.objects;
+  listSuggestions(); extras(); show();
+}
+
+function removeBox(o) {
+  const ctx = read(paint), pad = 0.01;
+  ctx.clearRect(0, 0, paint.width, paint.height);
+  ctx.fillStyle = '#f0f';
+  ctx.fillRect((o.x - pad) * paint.width, (o.y - pad) * paint.height, (o.w + 2 * pad) * paint.width, (o.h + 2 * pad) * paint.height);
+  remove();
+}
+
+for (const [key, label, min, max, step = 1] of SLIDERS) {
+  const row = make('label'), input = make('input'), value = make('output');
+  row.className = 'slider';
+  Object.assign(input, { type: 'range', id: key, min, max, step });
+  value.id = key + '-value';
+  input.oninput = () => { params[key] = +input.value; value.textContent = input.value; show(); };
+  row.append(make('span', label), input, value);
+  $('sliders').append(row);
+}
+for (const key of COLORS) $(key).oninput = () => { params[key] = $(key).value; show(); };
+for (const name of Object.keys(Coach.HUES)) $('hue').append(make('option', name));
+$('hue').onchange = syncControls;
+for (const i of [0, 1, 2]) $('mix' + i).oninput = () => {
+  params.hsl[$('hue').value] = [0, 1, 2].map((k) => +$('mix' + k).value);
+  show();
+};
+$('angle').oninput = () => { shape.angle = +$('angle').value; show(); };
+$('ratio').onchange = () => { shape.ratio = $('ratio').value; commit(); show(); };
+$('flip').onclick = () => { shape.flip = !shape.flip; commit(); show(); };
+for (const id of ['words', 'textColor', 'textSize', 'textY']) $(id).oninput = show;
+$('sliders').parentElement.addEventListener('change', commit);
+$('undo').onclick = () => { if (past.length > 1) { future.push(past.pop()); restore(past.at(-1)); } };
+$('redo').onclick = () => { if (future.length) { past.push(future.pop()); restore(past.at(-1)); } };
+const LOOKS = {
+  Natural: { vibrance: 20, clarity: 10 },
+  Portrait: { skin: 40, backgroundBlur: 35, vignette: 20, temp: 6 },
+  Landscape: { clarity: 30, vibrance: 35, dehaze: 15, sky: 30 },
+  Cinematic: { grade: 55, contrast: 20, vignette: 30 },
+  'Black and white': { saturation: -100, contrast: 35, clarity: 25 },
+};
+for (const [name, look] of Object.entries(LOOKS)) {
+  const button = make('button', name);
+  button.onclick = () => { Object.assign(params, look); commit(); syncControls(); show(); };
+  $('looks').append(button);
+}
+
+let drawing = false;
+function dab(event) {
+  const box = $('before').getBoundingClientRect(), scale = paint.width / box.width, ctx = read(paint);
+  ctx.fillStyle = '#f0f';
+  ctx.beginPath();
+  const x = (event.clientX - box.left) * scale, y = (event.clientY - box.top) * scale, r = $('brush').value / 2;
+  if ($('mode').value === 'remove') {
+    ctx.arc(x, y, r, 0, 7);
+    ctx.fill();
+    return drawBefore();
+  }
+  // Dodge and burn: a soft brush that builds up in the light map.
+  for (let py = Math.max(0, Math.floor(y - r)); py < Math.min(light.h, y + r); py++)
+    for (let px = Math.max(0, Math.floor(x - r)); px < Math.min(light.w, x + r); px++) {
+      const t = 1 - Math.hypot(px - x, py - y) / r, i = py * light.w + px;
+      if (t > 0) light.data[i] = Math.max(-1, Math.min(1, light.data[i] + +$('mode').value * t * 0.15));
+    }
+  show();
+}
+$('before').onpointerdown = (e) => { drawing = true; $('before').setPointerCapture(e.pointerId); dab(e); };
+$('before').onpointermove = (e) => drawing && dab(e);
+$('before').onpointerup = $('before').onpointercancel = () => { drawing = false; };
+
+$('remove').onclick = remove;
+$('clear').onclick = () => { read(paint).clearRect(0, 0, paint.width, paint.height); drawBefore(); };
+$('restore').onclick = () => { read(base).drawImage(original, 0, 0); view = preview(base); drawBefore(); show(); refind(job); };
+$('reset').onclick = () => { crop = null; shape = { angle: 0, flip: false, ratio: '' }; light.data.fill(0); $('words').value = ''; use(0); };
+$('unpaint').onclick = () => { light.data.fill(0); show(); };
+$('uncrop').onclick = () => { crop = null; commit(); show(); };
+
+// Hold to compare: same crop and angle, no edits.
+const compare = (on) => () => { if (original) { if (on) display(edited(view, Coach.defaults(), false)); else show(); } };
+for (const id of ['compare', 'after']) {
+  $(id).onpointerdown = compare(true);
+  $(id).onpointerup = $(id).onpointerleave = $(id).onpointercancel = compare(false);
+}
+$('compare').onkeydown = (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) compare(true)(); };
+$('compare').onkeyup = compare(false);
+
+$('file').onchange = () => open($('file').files[0]);
+document.ondragover = (e) => { e.preventDefault(); $('drop').classList.add('over'); };
+document.ondragleave = () => $('drop').classList.remove('over');
+document.ondrop = (e) => { e.preventDefault(); $('drop').classList.remove('over'); open(e.dataTransfer.files[0]); };
+
+async function open(file) {
+  if (!file) return;
+  const current = ++job;
+  try {
+    original = await createImageBitmap(file);
+  } catch {
+    $('status').textContent = 'That file could not be opened. Try a JPG, PNG or WebP photo.';
+    return;
+  }
+  fileType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  base = canvas(original.width, original.height);
+  read(base).drawImage(original, 0, 0);
+  view = preview(base);
+  paint = canvas(view.width, view.height);
+  scene = { objects: [], mask: undefined };
+  params = Coach.defaults();
+  crop = null;
+  shape = { angle: 0, flip: false, ratio: '' };
+  light = { w: view.width, h: view.height, data: new Float32Array(view.width * view.height) };
+  $('words').value = '';
+  $('work').hidden = false;
+  versions = []; chosen = 0;
+  $('verdict').hidden = true;
+  for (const id of ['versions', 'steps', 'extras']) $(id).replaceChildren();
+  past = [snapshot()]; future = [];
+  syncControls(); drawBefore(); show();
+
+  const grads = Coach.gradients(read(view).getImageData(0, 0, view.width, view.height).data);
+  $('colors').replaceChildren(...(grads.length ? [make('h3', 'Background gradients that go with this photo')] : []), ...grads.flatMap((g) => {
+    const swatch = make('div');
+    swatch.className = 'swatch';
+    swatch.style.background = `linear-gradient(90deg, ${g.from}, ${g.to})`;
+    return [make('p', `${g.name}: ${g.from} to ${g.to}`), swatch];
+  }));
+  try { await autopilot(current); } catch (error) { console.error(error); $('status').textContent = 'Something went wrong while editing this photo. You can still use the controls below.'; }
+}
+
+$('save').onclick = () => {
+  const failed = () => { $('status').textContent = 'This photo is too large to save in this browser. Try a smaller size.'; };
+  $('status').textContent = 'Preparing your photo...';
+  setTimeout(() => {
+    try {
+      let out = edited(base);
+      const limit = +$('side').value;
+      if (limit && out.width > limit) {
+        const small = canvas(limit, (out.height * limit) / out.width), ctx = read(small);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(out, 0, 0, small.width, small.height);
+        // Shrinking softens a photo, so sharpen a little for the screen.
+        const data = ctx.getImageData(0, 0, small.width, small.height);
+        data.data.set(Coach.render(data.data, small.width, small.height, { ...Coach.defaults(), sharpen: 12 }));
+        ctx.putImageData(data, 0, 0);
+        out = small;
+      }
+      const type = $('format').value || fileType;
+      out.toBlob((blob) => {
+        if (!blob) return failed();
+        const a = Object.assign(make('a'), { href: URL.createObjectURL(blob), download: 'edited.' + { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[type] });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        $('status').textContent = 'Saved.';
+      }, type, 0.95);
+    } catch (error) { console.error(error); failed(); }
+  }, 30);
+};
+</script>
+</body>
+</html>
