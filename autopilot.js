@@ -231,8 +231,8 @@
       why.push(['Lit the subject', 'The subject was darker than what is behind it. Eyes go to the brightest part first.', ['subjectLight']]);
     }
     if (scene.face) {
-      p.skin = 28; p.eyes = 25; p.teeth = 45; p.underEye = 22; p.spots = 100; p.even = 30; p.shine = 30;
-      why.push(['Retouched the face gently', 'Evened the skin but kept its texture, brightened the eyes, took yellow out of teeth, softened shadows under the eyes. Calmed shiny and blotchy patches. Red spots are healed; moles and scars stay.', ['skin', 'eyes', 'teeth', 'underEye', 'spots', 'even', 'shine']]);
+      p.skin = 28; p.eyes = 25; p.teeth = 45; p.underEye = 22; p.spots = 100; p.even = 25;
+      why.push(['Retouched the face gently', 'Evened the skin but kept its texture, brightened the eyes, took yellow out of teeth, softened shadows under the eyes. Calmed blotchy patches. Red spots are healed; moles and scars stay.', ['skin', 'eyes', 'teeth', 'underEye', 'spots', 'even']]);
       if (f.redEye) { p.redEye = 100; why.push(['Fixed red eyes', 'The flash was reflected by the back of the eye.', ['redEye']]); }
     }
     return why;

@@ -21,7 +21,13 @@ Every edit above was made by the app alone. Photo sources are listed under Credi
 - Lists every step with the reason. Untick a step to undo it.
 - Says so when a photo cannot be saved, for example when it is out of focus.
 - Removes things or people you paint over.
-- Sliders, colour mixer, crop, text and looks are there if you want them.
+- Changes one part only: tap a thing, paint, or pick by colour, brightness or distance. Finds hair, skin and clothes by itself.
+- Removes or replaces the background, and puts in a sky from another picture.
+- Redraws grainy or small photos with AI, up to twice as large.
+- Copies the look of another photo, and saves your own looks.
+- Edits many photos at once: choose several and each one is downloaded.
+- Remembers your last photo in the browser, so you can continue later. Works without internet after the first visit, and can be installed like an app.
+- Sliders, curve, colour mixer, black and white mixer, leaning walls, crop, text, glow and film grain are there if you want them.
 
 [GUIDE.md](GUIDE.md) holds the editing research behind it, with sources, test results and limits.
 
@@ -39,13 +45,15 @@ python -m http.server 5288 --bind 127.0.0.1
 
 Then open http://127.0.0.1:5288 in Chrome or Edge.
 
-The first photo downloads 60 to 100 MB of AI models, and removing something downloads about 65 MB more. They are kept in the browser. Without internet, editing still works from measurements alone.
+The first photo downloads 60 to 100 MB of AI models, and some tools download more when you first use them: removing things 65 MB, distance 27 MB, hair and clothes 16 MB, tap to select 14 MB, grain and enlarging 5 MB. They are kept in the browser, and what was downloaded works without internet.
 
 ## Limits
 
 - It can be too careful with dark photos, and it can call an edit finished when the original was better. Compare before you save.
 - It can mistake the kind of photo, and a strong orange tint can pass for a sunset. Untick a step or pick another version.
 - It cannot bring back detail from a blurred photo.
+- Removing grain from a large photo takes minutes, and very small faces can come out wrong. Look at them afterwards.
+- A new sky or background keeps its own light, so pick one that suits the photo.
 - Tested in Chrome-based browsers only, not in Firefox or Safari.
 
 ## Files
@@ -55,6 +63,7 @@ The first photo downloads 60 to 100 MB of AI models, and removing something down
 - `expert.js`, `expert.bin` colour learned from a professional retoucher
 - `ai.js`, `scenes.json` the AI models
 - `exif.js` keeps the photo details, `worker.js` saves big photos without freezing the page
+- `sw.js`, `manifest.webmanifest` make it work without internet and faster
 - `fill.js` removal without AI, used as a backup
 - `test.js` run with `node test.js`
 
@@ -64,6 +73,9 @@ The first photo downloads 60 to 100 MB of AI models, and removing something down
 - [LaMa](https://huggingface.co/othytenk/lama-int4-int8), Apache-2.0
 - [TinyCLIP](https://huggingface.co/rub-1/TinyCLIP-ViT-8M-16-image-encoder-ONNX), MIT
 - [PP-MobileSeg](https://huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx), Apache-2.0
+- [SlimSAM](https://huggingface.co/Xenova/slimsam-77-uniform), Apache-2.0
+- [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small), Apache-2.0
+- [Real-ESRGAN general x4v3](https://huggingface.co/techycoder/realesrgan-general-x4v3), BSD-3-Clause
 - [libheif-js](https://github.com/catdad-experiments/libheif-js), LGPL-3.0, loaded from its own site only for iPhone photos
 - [MODNet](https://huggingface.co/Xenova/modnet), Apache-2.0
 - [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache-2.0

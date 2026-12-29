@@ -4,7 +4,14 @@ Checked on 2026-12-29 against the tools in Lightroom and Photoshop and what reto
 The tool lists came from search summaries of Adobe's help pages and retouching sites, plus general knowledge, so a rare tool may be missing.
 **Tested** means it was tried in the app. **Code** means the code was read and the tool is not there.
 
-**Done on 2026-12-29:** 1, 2, 3, 4, 6, 7 and 8. They stay in the tables to show what was wrong.
+**Done on 2026-12-29:** 1 to 17, 19 to 21, 25, 26, 28 to 35 and 37. They stay in the tables to show what was wrong.
+
+**Still missing:**
+
+- 18, sharpening shaken photos: the free model found is 272 MB, too big for a web page.
+- 22, dust spots: paint over them with the eraser. Red eye is done, but was only tested on made-up pictures.
+- 27, stray hairs and glare on glasses: paint over them with the eraser.
+- 23, 24 and 36: old photo repair, RAW files, joining photos.
 
 ## A. Problems found by testing
 
@@ -80,25 +87,19 @@ Changing the shape of a face or body is left out on purpose.
 - Adding new things that were never in the photo, or extending the picture, at Photoshop's quality. Those models are many gigabytes and need paid servers.
 - Full layers, print colour (CMYK) and heavy compositing.
 
-## Free AI parts that could fill the gaps
+## Free AI parts
 
-| For | Model | Licence on its page | Size |
-| --- | --- | --- | --- |
-| Tap to select | SlimSAM | Apache 2.0 | about 14 MB |
-| Distance | Depth Anything V2 Small (only Small is free for all uses) | Apache 2.0 | 19 to 27 MB |
-| Noise | SCUNet | Apache 2.0 | 77 MB |
-| Enlarge | Swin2SR lightweight | Apache 2.0 | about 7 MB |
-| Landscape areas (in use) | PP-MobileSeg | Apache 2.0 | 24 MB |
-
-Only the landscape model is in the app. The others have not been tried yet.
+| For | Model | Licence on its page | Size | Used |
+| --- | --- | --- | --- | --- |
+| Tap to select | SlimSAM | Apache 2.0 | 14 MB | yes |
+| Distance | Depth Anything V2 Small (only Small is free for all uses) | Apache 2.0 | 27 MB | yes |
+| Noise and enlarging | Real-ESRGAN general x4v3 | BSD 3-Clause | 5 MB | yes |
+| Hair, skin, clothes | MediaPipe selfie multiclass | Apache 2.0 | 16 MB | yes |
+| Landscape areas | PP-MobileSeg | Apache 2.0 | 24 MB | yes |
+| Shaken photos | NAFNet GoPro | MIT | 272 MB | no, too big |
 
 Landscape areas: SegFormer may only be used for research, and DETR panoptic marked nearly the whole picture as one area. PP-MobileSeg was right on real landscapes, but makes things up on close-ups and objects, so the app only trusts it outdoors.
 
-## Build order
+## What is next
 
-1. **Done.** Works on your photos, faster: 1, 2, 3, 6, 7. Open iPhone photos, no freezing, keep photo details, smaller first download, bigger buttons.
-2. **Masks:** 9, 10, 11 are left. 4 and 8 are done.
-3. **Rescue bad photos:** 17, 18, 19, 20, 21, 22.
-4. **Colour and people:** 5, 12 to 16, 25 to 28.
-5. **Background, effects and many photos:** 29 to 35, 37.
-6. **Later:** 23, 24, 36.
+Old photo repair (23), RAW files (24) and joining photos (36).

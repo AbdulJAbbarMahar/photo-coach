@@ -286,17 +286,19 @@
       // Dodge and burn as retouchers do it: calm the light and dark patches on skin that are bigger than pores and smaller than the face.
       const wide = size * (face.width || 0.2), fine = blurLight(out, w, h, Math.max(1, Math.round(wide * 0.025))), broad = blurLight(out, w, h, Math.max(2, Math.round(wide * 0.1)));
       each((i, u, v) => {
-        const d = fine[i >> 2] - broad[i >> 2], a = maskAt(face.skin, u, v) * (p.even / 100) * (1 - smooth(18, 40, Math.abs(d))); // strong steps are features, not patches
+        const d = fine[i >> 2] - broad[i >> 2], a = maskAt(face.skin, u, v) * (p.even / 100) * (1 - smooth(6, 20, Math.abs(d))); // strong steps are features, not patches
         if (a) for (let k = 0; k < 3; k++) out[i + k] -= d * a;
       });
     }
     if (p.shine && face) {
-      // Shiny skin: bright pale patches go part of the way back to the colour of the skin around them.
-      const broad = blur(out, w, h, Math.max(3, Math.round(size * (face.width || 0.2) * 0.18)));
+      // Shine is a small patch that is brighter and paler than the skin around it. Light that falls on one side of a face is not.
+      const wide = size * (face.width || 0.2), broad = blur(out, w, h, Math.max(3, Math.round(wide * 0.1))), near = blur(out, w, h, Math.max(1, Math.round(wide * 0.02))); // near hides the colour blocks of JPG files
+      const rich = (r, g, b) => (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(1, r, g, b);
       each((i, u, v) => {
-        const l = lum(out[i], out[i + 1], out[i + 2]), around = lum(broad[i], broad[i + 1], broad[i + 2]);
-        const a = maskAt(face.skin, u, v) * (p.shine / 100) * smooth(12, 60, l - around) * smooth(120, 180, l);
-        if (a > 0.01) for (let k = 0; k < 3; k++) out[i + k] += (broad[i + k] * (1 + (l / around - 1) * 0.35) - out[i + k]) * a;
+        const l = lum(near[i], near[i + 1], near[i + 2]), around = lum(broad[i], broad[i + 1], broad[i + 2]);
+        const pale = 1 - rich(near[i], near[i + 1], near[i + 2]) / Math.max(0.05, rich(broad[i], broad[i + 1], broad[i + 2]));
+        const a = maskAt(face.skin, u, v) * (p.shine / 100) * smooth(8, 40, l - around) * smooth(0.15, 0.6, pale) * smooth(120, 180, l);
+        if (a > 0.01) for (let k = 0; k < 3; k++) out[i + k] += (broad[i + k] * (1 + (l / around - 1) * 0.25) - out[i + k]) * a;
       });
     }
     if (p.fringe) {
@@ -472,8 +474,9 @@
   }
 
   // Everything that happens to the pixels of a photo, in order. The page uses it for the preview and worker.js for the full size.
-  function develop({ px, w, h, p, extra, shape, cut, picture }) {
-    const out = render(px, w, h, p, extra);
+  // done = pixels that render() already made.
+  function develop({ px, w, h, p, extra, shape, cut, picture, done }) {
+    const out = done ?? render(px, w, h, p, extra);
     return shape ? warp(backdrop(out, w, h, cut, shape.back, shape.backColour, picture), w, h, shape) : out;
   }
 

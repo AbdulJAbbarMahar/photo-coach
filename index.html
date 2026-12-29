@@ -258,8 +258,9 @@ function show() {
   pending = true;
   requestAnimationFrame(() => {
     pending = false;
-    display(edited(view));
-    drawPick();
+    const now = work(view, params), done = Coach.render(now.px, now.w, now.h, params, now.extra);
+    drawPick(done);
+    display(finish(now.w, now.h, Coach.develop({ ...now, done }), true));
     $('uncrop').hidden = !crop;
   });
 }
@@ -317,7 +318,7 @@ async function autopilot(current) {
   const px = read(view).getImageData(0, 0, view.width, view.height).data;
   scene = { ...scene, objects: found.objects, mask: found.mask, face: found.face, failed: found.failed };
   scene.kind = found.scores ? Autopilot.sceneKind(found.scores, Coach.stats(px, view.width, view.height).sat, found.objects) : found.face ? 'portrait' : 'other';
-  if (found.objects.some((o) => o.label === 'person')) {
+  if (found.face || found.objects.some((o) => o.label === 'person')) {
     try { scene.mask = await personMask(view); } catch (error) { console.error(error); }
   }
   if ([...Autopilot.OUTDOOR, ...Autopilot.MAYBE].includes(scene.kind)) {
@@ -567,7 +568,12 @@ function listLooks() {
   const mine = ownLooks();
   $('looks').replaceChildren(...Object.entries({ ...LOOKS, ...mine }).flatMap(([name, look]) => {
     const button = make('button', name);
-    button.onclick = () => { Object.assign(params, structuredClone(look)); commit(); syncControls(); show(); };
+    button.onclick = () => {
+      // Start again from the automatic edit, so looks replace each other instead of piling up.
+      const from = versions[chosen]?.p ?? Coach.defaults();
+      for (const k of new Set([...LOOK_KEYS, ...Object.values(LOOKS).flatMap(Object.keys)])) params[k] = structuredClone(from[k]);
+      Object.assign(params, structuredClone(look)); commit(); syncControls(); show();
+    };
     if (!mine[name]) return [button];
     const gone = make('button', '×');
     gone.setAttribute('aria-label', `Delete the look ${name}`);
@@ -599,11 +605,11 @@ function setPart(mask) {
   tint = true;
   listParts(name); show(); remember();
 }
-function drawPick() {
+function drawPick(done) {
   if (!$('partPanel').open) return;
   const c = $('pick'), ctx = read(c), m = partMaskNow();
   c.width = view.width; c.height = view.height;
-  const px = Coach.render(pixels(view).data, view.width, view.height, params, extra(params));
+  const px = done?.slice() ?? Coach.render(pixels(view).data, view.width, view.height, params, extra(params));
   if (m && tint) for (let y = 0, i = 0; y < c.height; y++) for (let x = 0; x < c.width; x++, i += 4) {
     const k = 0.5 * Coach.maskAt(m, x / Math.max(1, c.width - 1), y / Math.max(1, c.height - 1));
     px[i] += (255 - px[i]) * k; px[i + 1] *= 1 - k; px[i + 2] *= 1 - k;
@@ -618,10 +624,10 @@ async function busy(message, run) {
   try { const out = await run(); if (current !== job) return; $('status').textContent = ''; return out; } catch (error) { console.error(error); if (current === job) $('status').textContent = 'That did not work. Are you online? The first use has to download something.'; }
 }
 const fit = (mask, fine = 300) => Coach.refineMask(pixels(view).data, view.width, view.height, mask, fine);
-// The quick subject mask is exact for people, hair included. Anything else is outlined again with the tool behind "Tap a thing".
+// The quick subject mask is often rough. Outline the subject again with the tool behind "Tap a thing". The people mask knows hair better, so it stays when both agree.
 async function exactSubject() {
   const old = scene.mask;
-  if (!old || scene.exact || scene.face) return;
+  if (!old || scene.exact) return;
   // The box around what a mask covers: left, top, right, bottom from 0 to 1.
   const boxOf = (m) => {
     const cols = new Float32Array(m.w), rows = new Float32Array(m.h);
@@ -636,7 +642,12 @@ async function exactSubject() {
     const spots = [[0.5, 0.5], [0.5, 0.3], [0.5, 0.7], [0.3, 0.5], [0.7, 0.5]].map(([x, y]) => [box[0] + x * (box[2] - box[0]), box[1] + y * (box[3] - box[1])]);
     let best = null, most = 0.6; // below that nothing fits the box
     for (const tap of [spots, ...spots.map((p) => [p])]) for (const m of (await selectAt(view, ...tap)).all) { const s = alike(boxOf(m), box) + m.trust * 0.2; if (s > most) { most = s; best = m; } }
-    return best ? fit(best) : old;
+    if (!best) return old;
+    const next = fit(best);
+    if (!scene.objects.some((o) => o.label === 'person')) return next;
+    let both = 0, any = 0;
+    for (let y = 0; y < next.h; y += 3) for (let x = 0; x < next.w; x += 3) { const a = next.data[y * next.w + x], b = Coach.maskAt(old, x / (next.w - 1), y / (next.h - 1)); both += Math.min(a, b); any += Math.max(a, b); }
+    return both > 0.85 * any ? old : next;
   });
   if (found) { scene.mask = found; scene.exact = true; show(); }
 }

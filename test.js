@@ -219,6 +219,9 @@ assert.strictEqual(X.find(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), null);
   assert.ok(swing(even) < swing(patches) * 0.7);
   const shape = image((x) => [100 + x * 2, 100 + x * 2, 100 + x * 2]), kept = C.render(shape, W, H, P({ even: 100 }), { face });
   assert.ok(Math.abs(l(kept, 30) - l(kept, 10) - 40) < 4, 'light across the face stays');
+  const spot = (x, y) => Math.hypot(x - 20, y - 20) < 2, oily = image((x, y) => (spot(x, y) ? [235, 225, 220] : [190, 140, 115])), lit = image((x) => (x < 20 ? [240, 190, 165] : [150, 105, 85]));
+  assert.ok(l(C.render(oily, W, H, P({ shine: 100 }), { face: { ...face, width: 0.8 } }), 20) < 225, 'a pale shiny spot is calmed');
+  assert.ok(Math.abs(l(C.render(lit, W, H, P({ shine: 100 }), { face: { ...face, width: 0.8 } }), 16) - 240) < 3, 'a face lit from one side stays lit');
 }
 // Lens fringes go, a purple flower stays. Red eyes go, brown eyes stay.
 {

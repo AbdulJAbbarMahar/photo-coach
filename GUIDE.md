@@ -145,7 +145,7 @@ Average distance to the finished photo on those 24 (lower is better):
 | Blue tint | 16.7 | 13.7 |
 | Too bright | 17.0 | 11.1 |
 
-This shows it repairs damage. It does not show that it beats a professional retoucher, and taste cannot be measured this way. Faces, removal and cut-outs were only checked by eye on a few photos.
+This shows it repairs damage. It does not show that it beats a professional retoucher, and taste cannot be measured this way. Faces, removal, cut-outs, grain removal and the other tools were only checked by eye on a few photos.
 
 ## Known limits
 
