@@ -15,7 +15,7 @@
     clarity: 0, texture: 0, dehaze: 0, noise: 0, skin: 0, newSky: 0, skyTop: '#2f6fb5', skyBottom: '#cfe4f5', hsl: {},
     expert: 0, eyes: 0, teeth: 0, underEye: 0, spots: 0, shine: 0, even: 0, redEye: 0, fringe: 0, glow: 0, grain: 0, match: 0,
     curve0: 0, curve1: 0, curve2: 0, curve3: 0, curve4: 0, midColor: '#808080', midGrade: 0,
-    bw: 0, bwRed: 0, bwYellow: 0, bwGreen: 0, bwBlue: 0 });
+    bw: 0, skyMatch: 60, bwRed: 0, bwYellow: 0, bwGreen: 0, bwBlue: 0 });
 
   const smooth = (lo, hi, v) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
   // The same "random" number for the same pixel every time, so grain does not flicker while a slider moves.
@@ -184,6 +184,8 @@
     const parts = Object.keys(every).filter((a) => AREA_SLIDERS.some((s) => p[a + s])).map((a) => ({ m: every[a], light: slider(a, 'Light') / 150, colour: slider(a, 'Colour') / 100, warmth: slider(a, 'Warmth') / 200, clarity: slider(a, 'Clarity'), hue: slider(a, 'Hue') }));
     const curve5 = [0, 1, 2, 3, 4].some((i) => p['curve' + i]) ? toneCurve(p) : null, mid = rgb(p.midColor), middle = p.midGrade / 100, grey = p.bw / 100;
     const copy = p.match && match ? p.match / 100 : 0;
+    // A new sky takes on part of the light of the sky it replaces, or it looks pasted in.
+    const skyLook = sky && skyPhoto ? copyLook(lookOf(skyPhoto.data), lookOf(px, (j) => (sky.m ? maskAt(sky.m, (j % w) / Math.max(1, w - 1), Math.floor(j / w) / Math.max(1, h - 1)) : sky.data[j]))) : null;
     const learned = expert ? p.expert / 100 : 0, L = expert?.data, n = expert?.size, n2 = n * n, n3 = n2 * n;
     const soft = (a, b) => (b < 0.5 ? a - (1 - 2 * b) * a * (1 - a) : a + (2 * b - 1) * (Math.sqrt(a) - a));
     for (let y = 0, i = 0; y < h; y++) {
@@ -241,15 +243,13 @@
           r = clamp(r + (mid[0] - 128) * k * 0.6); g = clamp(g + (mid[1] - 128) * k * 0.6); b = clamp(b + (mid[2] - 128) * k * 0.6);
         }
         if (copy) {
-          // Same average brightness, contrast and colour as the other photo.
-          const y0 = lum(r, g, b), y1 = match.to.l + (y0 - match.from.l) * match.k, cr = match.to.r + (r - y0 - match.from.r) * match.c, cb = match.to.b + (b - y0 - match.from.b) * match.c;
-          const nr = y1 + cr, nb = y1 + cb, ng = (y1 - 0.2126 * nr - 0.0722 * nb) / 0.7152;
-          r = clamp(r + (nr - r) * copy); g = clamp(g + (ng - g) * copy); b = clamp(b + (nb - b) * copy);
+          const c = toLook(r, g, b, match);
+          r = clamp(r + (c[0] - r) * copy); g = clamp(g + (c[1] - g) * copy); b = clamp(b + (c[2] - b) * copy);
         }
         if (grey) { const y0 = greyOf(r, g, b, p); r += (y0 - r) * grey; g += (y0 - g) * grey; b += (y0 - b) * grey; }
         const skyHere = sky ? (sky.m ? maskAt(sky.m, u, v) : sky.data[y * w + x]) : 0;
         if (skyHere && skyPhoto) {
-          const c = colourAt(skyPhoto, u, clamp(v / (sky.end ?? 1), 0, 1), w / Math.max(1, h * (sky.end ?? 1))), a = (skyHere * p.newSky) / 100;
+          const c = fitted(colourAt(skyPhoto, u, clamp(v / (sky.end ?? 1), 0, 1), w / Math.max(1, h * (sky.end ?? 1))), skyLook, p.skyMatch / 100), a = (skyHere * p.newSky) / 100;
           r += (c[0] - r) * a; g += (c[1] - g) * a; b += (c[2] - b) * a;
         } else if (skyHere) {
           const t = clamp(v * 1.8, 0, 1), a = (skyHere * p.newSky) / 100;
@@ -421,12 +421,18 @@
   }
 
   // Average brightness, contrast and colour of a picture, and how to get from one picture's to another's.
-  function lookOf(px) {
-    let n = 0, l = 0, l2 = 0, r = 0, b = 0, c = 0;
-    for (let i = 0; i < px.length; i += 4) { const y = lum(px[i], px[i + 1], px[i + 2]), dr = px[i] - y, db = px[i + 2] - y; n++; l += y; l2 += y * y; r += dr; b += db; c += dr * dr + db * db; }
+  function lookOf(px, weight) {
+    let n = 1e-6, l = 0, l2 = 0, r = 0, b = 0, c = 0;
+    for (let i = 0; i < px.length; i += 4) { const k = weight ? weight(i >> 2) : 1; if (!k) continue; const y = lum(px[i], px[i + 1], px[i + 2]), dr = px[i] - y, db = px[i + 2] - y; n += k; l += k * y; l2 += k * y * y; r += k * dr; b += k * db; c += k * (dr * dr + db * db); }
     l /= n; r /= n; b /= n;
     return { l, r, b, spread: Math.sqrt(Math.max(1, l2 / n - l * l)), rich: Math.sqrt(Math.max(1, c / n - r * r - b * b)) };
   }
+  // One colour, moved to the brightness, contrast and colour of the other photo.
+  function toLook(r, g, b, { from, to, k, c }) {
+    const y = lum(r, g, b), y1 = to.l + (y - from.l) * k, r1 = y1 + to.r + (r - y - from.r) * c, b1 = y1 + to.b + (b - y - from.b) * c;
+    return [r1, (y1 - 0.2126 * r1 - 0.0722 * b1) / 0.7152, b1];
+  }
+  const fitted = (c, look, amount) => { const d = toLook(...c, look); return c.map((v, i) => clamp(v + (d[i] - v) * amount)); };
   function copyLook(from, to) {
     // Limits keep a very different photo from wrecking this one.
     const goal = { ...to, l: from.l + clamp(to.l - from.l, -45, 45) };
@@ -460,24 +466,34 @@
   }
 
   // Change what is behind the subject: 'none' (see-through), 'colour', or 'picture' { w, h, data }.
-  function backdrop(px, w, h, mask, kind, colour, picture) {
+  // A picture gets part of the subject's light and goes out of focus, as a real background would. soft and match are 0 to 100.
+  function backdrop(px, w, h, mask, { back: kind, backColour, backSoft = 0, backMatch = 0 }, picture) {
     if (!kind || !mask || (kind === 'picture' && !picture)) return px;
-    const plain = rgb(colour || '#ffffff');
+    const plain = rgb(backColour || '#ffffff'), at = (x, y) => smooth(0.2, 0.8, maskAt(mask, w > 1 ? x / (w - 1) : 0, h > 1 ? y / (h - 1) : 0));
+    const soft = kind === 'picture' ? outOfFocus(picture, backSoft) : null, look = soft && copyLook(lookOf(soft.data), lookOf(px, (j) => at(j % w, Math.floor(j / w))));
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
-      const u = w > 1 ? x / (w - 1) : 0, v = h > 1 ? y / (h - 1) : 0, a = smooth(0.2, 0.8, maskAt(mask, u, v));
+      const a = at(x, y);
       if (kind === 'none') { px[i + 3] *= a; continue; }
       if (a === 1) continue;
-      const c = kind === 'picture' ? colourAt(picture, u, v, w / h) : plain;
+      const c = soft ? fitted(colourAt(soft, w > 1 ? x / (w - 1) : 0, h > 1 ? y / (h - 1) : 0, w / h), look, backMatch / 100) : plain;
       for (let k = 0; k < 3; k++) px[i + k] = c[k] + (px[i + k] - c[k]) * a;
     }
     return px;
+  }
+  // Kept, so that moving other sliders stays quick.
+  const blurred = new WeakMap();
+  function outOfFocus(picture, amount) {
+    const r = Math.round((Math.max(picture.w, picture.h) * amount) / 5000);
+    if (!r) return picture;
+    if (blurred.get(picture)?.r !== r) blurred.set(picture, { r, w: picture.w, h: picture.h, data: blur(picture.data, picture.w, picture.h, r) });
+    return blurred.get(picture);
   }
 
   // Everything that happens to the pixels of a photo, in order. The page uses it for the preview and worker.js for the full size.
   // done = pixels that render() already made.
   function develop({ px, w, h, p, extra, shape, cut, picture, done }) {
     const out = done ?? render(px, w, h, p, extra);
-    return shape ? warp(backdrop(out, w, h, cut, shape.back, shape.backColour, picture), w, h, shape) : out;
+    return shape ? warp(backdrop(out, w, h, cut, shape, picture), w, h, shape) : out;
   }
 
   // Straighten leaning walls (vertical, horizontal) and bent lines (bend), all -100 to 100. Zooms so that no empty corner shows.

@@ -88,7 +88,10 @@
       <button id="cutPart">Keep the part I picked</button>
     </div>
     <p><small>The person or main thing is kept. To keep something else, pick it under "Change one part of the photo", then press the button.</small></p>
-    <div class="row"><label class="pic">Choose a sky picture <input type="file" id="skyFile" accept="image/*"></label><button id="noSky">Original sky</button></div>
+    <label class="slider"><span>Picture out of focus</span><input type="range" id="backSoft" min="0" max="100"></label>
+    <label class="slider"><span>Match my photo's light</span><input type="range" id="backMatch" min="0" max="100"></label>
+    <p><small>A new sky replaces your real clouds. To keep them, use "Bring out my own clouds" instead.</small></p>
+    <div class="row"><button id="ownClouds">Bring out my own clouds</button><label class="pic">Choose a sky picture <input type="file" id="skyFile" accept="image/*"></label><button id="noSky">Original sky</button></div>
   </details>
   <details id="eraser"><summary>Remove something or someone</summary>
     <p>Paint over anything you want gone, then press Remove.</p>
@@ -162,11 +165,11 @@ const SLIDERS = [
   ['grade', 'Colour grade', 0, 100], ['midGrade', 'Grade middle tones', 0, 100], ['expert', 'Learned professional colour', 0, 100], ['match', 'Look of the other photo', 0, 100],
   ['Black and white'], ['bw', 'Black and white', 0, 100], ['bwRed', 'Reds lighter or darker', -100, 100], ['bwYellow', 'Yellows and skin', -100, 100], ['bwGreen', 'Greens', -100, 100], ['bwBlue', 'Blues and sky', -100, 100],
   ['Detail'], ['sharpen', 'Sharpen', 0, 100], ['clarity', 'Clarity', -100, 100], ['texture', 'Texture', -100, 100], ['dehaze', 'Dehaze', 0, 100], ['noise', 'Noise reduction', 0, 100], ['fringe', 'Purple and green edges', 0, 100],
-  ['Subject and background'], ['subjectLight', 'Subject light', -100, 100], ['backgroundLight', 'Background light', -100, 100], ['backgroundBlur', 'Background blur', 0, 100], ['sky', 'Darken towards the top', 0, 100], ['newSky', 'Replace sky', 0, 100],
+  ['Subject and background'], ['subjectLight', 'Subject light', -100, 100], ['backgroundLight', 'Background light', -100, 100], ['backgroundBlur', 'Background blur', 0, 100], ['sky', 'Darken towards the top', 0, 100], ['newSky', 'Replace sky', 0, 100], ['skyMatch', 'Match new sky to photo', 0, 100],
   ['Faces'], ['skin', 'Skin smoothing', 0, 100], ['even', 'Even out patches', 0, 100], ['shine', 'Shiny skin', 0, 100], ['spots', 'Heal red spots', 0, 100], ['eyes', 'Brighten eyes', 0, 100], ['redEye', 'Red eyes from flash', 0, 100], ['teeth', 'Whiten teeth', 0, 100], ['underEye', 'Under-eye shadows', 0, 100],
   ['Effects'], ['vignette', 'Vignette', 0, 100], ['glow', 'Glow', 0, 100], ['grain', 'Film grain', 0, 100],
 ];
-const plainShape = () => ({ angle: 0, flip: false, ratio: '', vertical: 0, horizontal: 0, bend: 0, back: '', backColour: '#ffffff' });
+const plainShape = () => ({ angle: 0, flip: false, ratio: '', vertical: 0, horizontal: 0, bend: 0, back: '', backColour: '#ffffff', backSoft: 40, backMatch: 60 });
 const pixels = (c) => { const { data, width: w, height: h } = read(c).getImageData(0, 0, c.width, c.height); return { w, h, data }; };
 
 let original, base, view, paint, scene, crop, fileType, params, job = 0, pending = false;
@@ -286,7 +289,7 @@ function syncControls() {
   for (const key of COLORS) $(key).value = params[key];
   (params.hsl[$('hue').value] ?? [0, 0, 0]).forEach((v, i) => { $('mix' + i).value = v; });
   for (const s of Coach.AREA_SLIDERS) { $('area' + s).disabled = !$('area').value; $('area' + s).value = params[$('area').value + s] ?? 0; }
-  for (const key of ['angle', 'vertical', 'horizontal', 'bend', 'back', 'backColour']) $(key).value = shape[key];
+  for (const key of ['angle', 'vertical', 'horizontal', 'bend', 'back', 'backColour', 'backSoft', 'backMatch']) $(key).value = shape[key];
   $('ratio').value = shape.ratio;
 }
 
@@ -545,7 +548,8 @@ for (const i of [0, 1, 2]) $('mix' + i).oninput = () => {
   params.hsl[$('hue').value] = [0, 1, 2].map((k) => +$('mix' + k).value);
   show();
 };
-for (const key of ['angle', 'vertical', 'horizontal', 'bend']) $(key).oninput = () => { shape[key] = +$(key).value; show(); };
+for (const key of ['backSoft', 'backMatch']) $(key).onchange = commit;
+for (const key of ['angle', 'vertical', 'horizontal', 'bend', 'backSoft', 'backMatch']) $(key).oninput = () => { shape[key] = +$(key).value; show(); };
 $('ratio').onchange = () => { shape.ratio = $('ratio').value; commit(); show(); };
 $('flip').onclick = () => { shape.flip = !shape.flip; commit(); show(); };
 for (const id of ['words', 'textColor', 'textSize', 'textY']) $(id).oninput = show;
@@ -779,6 +783,12 @@ $('backColour').onchange = () => { $('back').value = 'colour'; $('back').onchang
 $('backFile').onchange = async () => { const pic = await loadPicture($('backFile')); if (pic) { scene.backPicture = pic; $('back').value = 'picture'; $('back').onchange(); } };
 $('cutPart').onclick = () => { const m = partMaskNow(); if (!m) { $('status').textContent = 'Pick a part first, under "Change one part of the photo".'; return; } scene.cut = m; if (!shape.back) shape.back = $('back').value = 'none'; commit(); show(); };
 $('skyFile').onchange = async () => { const pic = await loadPicture($('skyFile')); if (pic) { scene.skyPhoto = pic; params.newSky = 100; commit(); syncControls(); show(); } };
+$('ownClouds').onclick = () => {
+  if (!scene.areas?.sky) { $('status').textContent = 'No sky was found in this photo.'; return; }
+  scene.skyPhoto = undefined;
+  Object.assign(params, { newSky: 0, skyClarity: 70, skyLight: -30 });
+  $('status').textContent = ''; commit(); syncControls(); show();
+};
 $('noSky').onclick = () => { scene.skyPhoto = undefined; params.newSky = 0; commit(); syncControls(); show(); };
 $('matchFile').onchange = async () => {
   const pic = await loadPicture($('matchFile'));

@@ -53,7 +53,7 @@ The first photo downloads 60 to 100 MB of AI models, and some tools download mor
 - It can mistake the kind of photo, and a strong orange tint can pass for a sunset. Untick a step or pick another version.
 - It cannot bring back detail from a blurred photo.
 - Removing grain from a large photo takes minutes, and very small faces can come out wrong. Look at them afterwards.
-- A new sky or background keeps its own light, so pick one that suits the photo.
+- A new sky or background is matched to your photo's light, but only partly, so pick one that suits it. A new sky replaces your real clouds; there is a button to bring those out instead.
 - Tested in Chrome-based browsers only, not in Firefox or Safari.
 
 ## Files

@@ -240,8 +240,13 @@ assert.strictEqual(X.find(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), null);
   assert.ok(step(4) === 160 && step(14) > 150 && step(36) < 80, 'only far things get soft');
   const lit = C.render(image((x) => (x < 20 ? [250, 250, 250] : [40, 40, 40])), W, H, P({ backgroundBlur: 100 }), { mask: { w: 40, h: 1, data: Float32Array.from({ length: 40 }, (_, x) => (x < 20 ? 1 : 0)) } });
   assert.ok(lit[(20 * W + 21) * 4] < 48, 'a bright subject leaves no halo');
-  const photo = { w: 1, h: 1, data: Uint8ClampedArray.from([10, 20, 220, 255]) }, n = C.render(image(() => [180, 180, 180]), W, H, P({ newSky: 100 }), { areas: { sky: { w: 1, h: 40, data: Float32Array.from({ length: 40 }, (_, y) => (y < 10 ? 1 : 0)) } }, skyPhoto: photo });
+  const photo = { w: 1, h: 1, data: Uint8ClampedArray.from([10, 20, 220, 255]) }, n = C.render(image(() => [180, 180, 180]), W, H, P({ newSky: 100, skyMatch: 0 }), { areas: { sky: { w: 1, h: 40, data: Float32Array.from({ length: 40 }, (_, y) => (y < 10 ? 1 : 0)) } }, skyPhoto: photo });
   assert.deepStrictEqual([...n.slice(0, 3), ...n.slice(-4, -1)], [10, 20, 220, 180, 180, 180]);
+  // A new background takes on the subject's light when asked, and the subject itself never changes.
+  const half = { w: 40, h: 1, data: Float32Array.from({ length: 40 }, (_, x) => (x < 20 ? 1 : 0)) }, swap = (backMatch) => C.backdrop(image(() => [90, 60, 40]), W, H, half, { back: 'picture', backMatch, backSoft: 40 }, photo);
+  assert.deepStrictEqual([...swap(0).slice(-4, -1)], [10, 20, 220]);
+  assert.ok(swap(100)[(W - 1) * 4 + 2] < 100, 'a cold background gets warmer behind a warm subject');
+  assert.deepStrictEqual([...swap(100).slice(0, 3)], [90, 60, 40]);
 }
 
 console.log('all checks passed, fill error', (error / n).toFixed(0));
