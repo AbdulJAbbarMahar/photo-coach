@@ -143,9 +143,10 @@
     document.getElementById('status').textContent = 'This page was opened as a file, so it cannot work. Close it and double-click start.bat in the same folder (on Mac or Linux, see README.md).';
     document.getElementById('drop').hidden = true;
   } else {
-    // sw.js can only help from the second load on, so the very first visit reloads once, before a photo is opened.
+    // sw.js can only help from the second load on, so the very first visit reloads once, but never after the visitor started to use it.
+    let used = false; for (const what of ['click', 'drop', 'change']) addEventListener(what, () => { used = true; }, true);
     navigator.serviceWorker?.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
-      if (crossOriginIsolated || sessionStorage.reloaded || !document.getElementById('work').hidden || document.getElementById('file').files.length) return;
+      if (crossOriginIsolated || sessionStorage.reloaded || used) return;
       sessionStorage.reloaded = 1;
       location.reload();
     }).catch(console.error);
@@ -1055,6 +1056,8 @@ async function save() {
     return true;
   } catch (error) { console.error(error); if (current === job) $('status').textContent = 'This photo is too large to save in this browser. Try a smaller size.'; }
 }
+// Somebody was faster than this page: open what is already chosen.
+for (const id of ['file', 'join']) if ($(id).files.length) $(id).onchange();
 </script>
 </body>
 </html>
