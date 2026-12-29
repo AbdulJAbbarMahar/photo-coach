@@ -17,7 +17,8 @@
   ul { padding: 0; margin: 0; } small { display: block; color: #b9bcc6; }
   button, .open { font: inherit; padding: 8px 16px; cursor: pointer; margin: 4px 4px 4px 0; border-radius: 8px; border: 1px solid #555b68; background: #2c2f37; color: #eee; }
   .main, .open { background: #ffd166; color: #1b1b1b; border-color: #ffd166; font-weight: 600; }
-  .open { display: inline-block; } .open input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .open.plain { background: #2c2f37; color: #eee; border-color: #555b68; font-weight: 400; }
+  .open { display: inline-flex; align-items: center; } .open input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   :focus-visible, .open:focus-within { outline: 3px solid #7cc4ff; outline-offset: 2px; }
   #drop { border: 2px dashed #555b68; border-radius: 12px; padding: 20px; text-align: center; margin: 14px 0; } #drop.over { border-color: #ffd166; }
   #versions { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; }
@@ -37,11 +38,14 @@
 <h1>Photo Coach</h1>
 <div id="drop">
   <p>Drop a photo here. It gets edited for you, start to finish. Your photo never leaves your device.</p>
-  <label class="open">Choose a photo <input type="file" id="file" accept="image/*,.heic,.heif" multiple></label>
+  <label class="open">Choose a photo <input type="file" id="file" accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef,.srw" multiple></label>
   <p><small>Choose several and each one is edited and downloaded by itself.</small></p>
+  <label><input type="checkbox" id="onlyBest" checked> Of photos that are nearly the same, only edit the best one</label>
+  <p><label class="open plain">Join photos into one <input type="file" id="join" accept="image/*,.heic,.heif,.dng,.cr2,.cr3,.nef,.arw,.raf,.orf,.rw2,.pef,.srw" multiple></label><br>
+  <small>2 to 8 photos of one place. Photos side by side become one wide photo. The same view taken darker and brighter becomes one with a good sky and good shadows. The same view focused near and far becomes sharp everywhere.</small></p>
   <div id="last" hidden><button id="resume">Continue with your last photo</button><button id="forget">Forget it</button><small>It is kept in this browser only, on this device.</small></div>
 </div>
-<p id="batch" hidden><span id="batchText"></span> <button id="batchStop">Stop</button></p>
+<p id="batch" hidden><span id="batchText"></span> <button id="batchStop">Stop</button><button id="rest" hidden>Edit the skipped ones too</button></p>
 <p id="status" role="status"></p>
 <main id="work" hidden>
   <div class="cols">
@@ -79,9 +83,11 @@
     <label class="slider"><span>Clarity</span><input type="range" id="areaClarity" min="-100" max="100"></label>
     <label class="slider"><span>Change its colour</span><input type="range" id="areaHue" min="-100" max="100"></label>
   </details>
-  <details><summary>Fix a grainy or small photo</summary>
+  <details><summary>Fix a grainy, small or old photo</summary>
     <p>AI redraws the photo without grain and with crisper detail. A large photo takes minutes. Look at faces afterwards: very small ones can come out wrong.</p>
     <button id="ungrain">Remove grain</button><button id="enlarge">Make it twice as large</button><button id="halt" hidden>Stop</button>
+    <p>For old photos. Colours are a guess by AI, not what was really there.</p>
+    <button id="scratches">Repair scratches and dust</button><button id="colourIn">Give a black-and-white photo colour</button>
   </details>
   <details><summary>Background and sky</summary>
     <div class="row">
@@ -151,7 +157,7 @@
 <script src="autopilot.js"></script>
 <script src="exif.js"></script>
 <script type="module">
-import { openPhoto, analyze, personMask, landscapeAreas, erase, selectAt, distances, peopleParts, improve } from './ai.js';
+import { openPhoto, analyze, personMask, landscapeAreas, erase, selectAt, distances, peopleParts, improve, colourIn, glance, joinPhotos, RAW } from './ai.js';
 
 const $ = (id) => document.getElementById(id);
 const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? '' });
@@ -352,6 +358,8 @@ async function autopilot(current) {
   use(Autopilot.choose(versions));
   past = past.slice(-1); future = [];
   soft = Coach.softness(px, view.width, view.height);
+  const grey = Coach.colourless(px), m = grey && Coach.marks(px, view.width, view.height, scene.face?.boxes); // modern photos are full of thin lines that belong there, so damage is only looked for in old ones
+  scene.old = { grey, marks: grey && m.lines + m.dots > 30 };
   verdict(soft); remember();
   listSuggestions(); extras();
   say(scene.failed.length ? 'Some AI parts could not load (are you online?), so this edit uses measurements only for those.' : '');
@@ -426,6 +434,8 @@ function extras() {
 function repairs() {
   const out = [], offer = (title, why, run) => { const b = make('button', title); b.title = why; b.onclick = run; out.push(b); };
   if ((scene.facts?.noise ?? 0) > 7 && !scene.ungrained) offer('Remove the grain with AI', 'Flat areas look speckled, usually from low light.', () => improvePhoto(1));
+  if (scene.old?.grey) offer('Give it colour with AI', 'This photo has no colours. The AI guesses them.', colourPhoto);
+  if (scene.old?.marks) offer('Repair scratches and dust', 'Thin lines or dots were found that do not belong to the picture.', repairMarks);
   if (Math.max(base.width, base.height) < 1400) offer('Make it twice as large with AI', 'This photo is small and would look soft in print.', () => improvePhoto(2));
   return out;
 }
@@ -438,6 +448,32 @@ function newBase(c) {
   light = { w: view.width, h: view.height, data: new Float32Array(view.width * view.height) };
   if (old.data.some(Boolean)) for (let y = 0, j = 0; y < light.h; y++) for (let x = 0; x < light.w; x++, j++) light.data[j] = Coach.maskAt(old, x / Math.max(1, light.w - 1), y / Math.max(1, light.h - 1));
   drawBefore(); show(); extras(); remember();
+}
+
+async function colourPhoto() {
+  const from = base, current = job, out = await busy('Choosing colours... The first time downloads 135 MB.', () => colourIn(from));
+  if (!out || current !== job) return;
+  if (from !== base) { $('status').textContent = 'The photo was changed meanwhile, so this was not used. Try again.'; return; }
+  newBase(out);
+  await autopilot(current); // what suits a grey photo does not suit a coloured one
+}
+async function repairMarks() {
+  const current = job, from = base;
+  const out = await busy('Repairing scratches and dust...', async () => {
+    const { spots, lines, dots } = Coach.marks(pixels(view).data, view.width, view.height, scene.face?.boxes);
+    if (!lines && !dots) return null;
+    // These are thin, so what lies on both sides is simply continued across them.
+    const c = canvas(base.width, base.height), ctx = read(c); ctx.drawImage(base, 0, 0);
+    const all = ctx.getImageData(0, 0, c.width, c.height), w = c.width, h = c.height;
+    Fill.smear(all.data, Uint8Array.from({ length: w * h }, (_, j) => spots[Math.min(view.height - 1, Math.floor((((j / w) | 0) * view.height) / h)) * view.width + Math.min(view.width - 1, Math.floor(((j % w) * view.width) / w))]), w, h);
+    ctx.putImageData(all, 0, 0);
+    return c;
+  });
+  if (current !== job || out === undefined) return;
+  if (!out) { $('status').textContent = 'No scratches or dust were found. You can paint over them under "Remove something or someone".'; return; }
+  if (from !== base) { $('status').textContent = 'The photo was changed meanwhile, so this was not used. Try again.'; return; }
+  scene.old = { ...scene.old, marks: false };
+  newBase(out); $('status').textContent = 'Done. If something went wrong, press "Bring back removed things".';
 }
 
 let halted = false;
@@ -827,6 +863,8 @@ $('clear').onclick = () => { read(paint).clearRect(0, 0, paint.width, paint.heig
 $('restore').onclick = () => { const c = canvas(original.width, original.height); read(c).drawImage(original, 0, 0); scene.ungrained = false; newBase(c); refind(job); };
 $('ungrain').onclick = () => improvePhoto(1);
 $('enlarge').onclick = () => improvePhoto(2);
+$('scratches').onclick = repairMarks;
+$('colourIn').onclick = colourPhoto;
 $('halt').onclick = () => { halted = true; };
 $('reset').onclick = () => { crop = null; shape = plainShape(); light.data.fill(0); $('words').value = ''; use(0); };
 $('unpaint').onclick = () => { light.data.fill(0); show(); };
@@ -842,16 +880,46 @@ $('compare').onkeydown = (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e
 $('compare').onkeyup = compare(false);
 
 $('file').onchange = () => { const files = [...$('file').files]; $('file').value = ''; openAll(files); };
+$('join').onchange = () => { const files = [...$('join').files]; $('join').value = ''; joinAll(files); };
+const JOINED = { wide: 'side by side into one wide photo', light: 'into one with the best light of each', sharp: 'into one with the sharp parts of each' };
+async function joinAll(files) {
+  if (files.length < 2 || files.length > 8) { if (files.length) $('status').textContent = 'Choose 2 to 8 photos to join.'; return; }
+  batching = false; $('batch').hidden = true; const current = ++job; $('status').textContent = 'Opening your photos...';
+  try {
+    const photos = []; for (const one of files) photos.push(await openPhoto(one, new Uint8Array(await one.arrayBuffer())));
+    const say = (part) => { if (current === job) $('status').textContent = `Joining your photos: ${Math.round(part * 100)}%`; };
+    say(0); const made = await joinPhotos(photos, say);
+    if (current !== job) return;
+    if (!made) { $('status').textContent = 'These photos do not fit together. Side by side photos must share about a third of the view.'; return; }
+    const c = canvas(made.photo.width, made.photo.height); read(c).putImageData(made.photo, 0, 0);
+    const blob = await new Promise((done) => c.toBlob(done, 'image/jpeg', 0.97)), left = files.filter((_, i) => !made.used.includes(i)).map((x) => x.name);
+    await open(new File([blob], files[0].name.replace(/\.[^.]*$/, '') + '-joined.jpg', { type: 'image/jpeg' }));
+    $('status').textContent = `Joined ${made.used.length} photos ${JOINED[made.kind]}.` + (left.length ? ` Did not fit: ${left.join(', ')}.` : '');
+  } catch (error) { console.error(error); if (current === job) $('status').textContent = 'These photos could not be joined. Are you online? The first use downloads 3 MB.'; }
+}
 document.ondragover = (e) => { e.preventDefault(); $('drop').classList.add('over'); };
 document.ondragleave = () => $('drop').classList.remove('over');
 document.ondrop = (e) => { e.preventDefault(); $('drop').classList.remove('over'); openAll([...e.dataTransfer.files]); };
 
 // One photo stays open. Several are edited and downloaded one after the other.
-async function openAll(files) {
+async function openAll(files, every) {
   batching = false;
   if (files.length < 2) { $('batch').hidden = true; return open(files[0]); }
-  const run = batching = {}, bad = [];
-  $('batch').hidden = false; $('batchStop').hidden = false;
+  const run = batching = {}, bad = [], skipped = [];
+  $('batch').hidden = false; $('batchStop').hidden = false; $('rest').hidden = true;
+  if (every !== true && $('onlyBest').checked) {
+    files = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })); // phones number their photos, so one moment stays together
+    const seen = [];
+    for (const [i, one] of files.entries()) {
+      $('batchText').textContent = `Comparing your photos: ${i + 1} of ${files.length}`;
+      // A photo that cannot be looked at now is simply edited like the others.
+      try { seen.push(await glance(preview(await openPhoto(one, new Uint8Array(await one.arrayBuffer()))))); } catch (error) { console.error(error); seen.push({ print: [], soft: 0, shut: 0 }); }
+      if (batching !== run) return;
+    }
+    const copyOf = Coach.nearCopies(seen);
+    copyOf.forEach((best, i) => { if (best >= 0) skipped.push({ file: files[i], text: `${files[i].name} (nearly the same as ${files[best].name}${seen[i].shut > 0.5 && seen[best].shut <= 0.5 ? ', where the eyes are open' : seen[i].soft - seen[best].soft > 0.1 ? ', which is sharper' : ''})` }); });
+    files = files.filter((_, i) => copyOf[i] < 0);
+  }
   for (const [i, one] of files.entries()) {
     $('batchText').textContent = `Photo ${i + 1} of ${files.length}: ${one.name}. If the browser asks, allow it to download several files.`;
     const done = (await open(one)) && batching === run && (await save());
@@ -861,7 +929,8 @@ async function openAll(files) {
   }
   batching = false;
   $('batchStop').hidden = true;
-  $('batchText').textContent = `Done: ${files.length - bad.length} of ${files.length} photos are in your downloads.` + (bad.length ? ` Not saved: ${bad.join(', ')}.` : '');
+  $('batchText').textContent = `Done: ${files.length - bad.length} of ${files.length} photos are in your downloads.` + (bad.length ? ` Not saved: ${bad.join(', ')}.` : '') + (skipped.length ? ` Skipped: ${skipped.map((x) => x.text).join(', ')}.` : '');
+  $('rest').hidden = !skipped.length; $('rest').onclick = () => openAll(skipped.map((x) => x.file), true);
 }
 $('batchStop').onclick = () => { batching = false; $('batch').hidden = true; };
 
@@ -906,11 +975,12 @@ async function open(chosenFile, kept) {
   try {
     bytes = new Uint8Array(await chosenFile.arrayBuffer());
     if (Exif.isHeic(bytes)) $('status').textContent = 'Opening an iPhone photo...';
+    if (RAW.test(chosenFile.name)) $('status').textContent = 'Developing a RAW photo...';
     opened = await openPhoto(chosenFile, bytes);
     if (kept?.base) changed = await createImageBitmap(kept.base);
   } catch (error) {
     console.error(error);
-    if (current === job) $('status').textContent = 'That file could not be opened. Try a JPG, PNG, WebP or HEIC photo.';
+    if (current === job) $('status').textContent = /Reload the page/.test(error.message) ? error.message : 'That file could not be opened. Try a JPG, PNG, WebP, HEIC or RAW photo.';
     return;
   }
   if (current !== job) return;
@@ -918,7 +988,7 @@ async function open(chosenFile, kept) {
   fileName = (file.name || 'photo').replace(/\.[^.]*$/, '');
   details = Exif.find(bytes);
   $('placeBox').hidden = !details; $('place').checked = false;
-  fileType = file.type === 'image/jpeg' || Exif.isHeic(bytes) ? 'image/jpeg' : 'image/png';
+  fileType = file.type === 'image/jpeg' || Exif.isHeic(bytes) || RAW.test(file.name ?? '') ? 'image/jpeg' : 'image/png';
   const from = changed ?? original;
   base = canvas(from.width, from.height);
   read(base).drawImage(from, 0, 0);

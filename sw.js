@@ -1,7 +1,7 @@
 // Runs between the page and the network. It keeps the app usable without internet, and adds two headers that let
 // the browser use several processor cores for the AI (GitHub Pages cannot send them itself).
 const STORE = 'photo-coach-app-1', LIBRARY = 'https://cdn.jsdelivr.net/';
-const FILES = ['./', 'coach.js', 'autopilot.js', 'expert.js', 'fill.js', 'exif.js', 'ai.js', 'worker.js', 'scenes.json', 'expert.bin', 'manifest.webmanifest', 'icon.svg'];
+const FILES = ['./', 'coach.js', 'autopilot.js', 'expert.js', 'fill.js', 'exif.js', 'ai.js', 'worker.js', 'raw.js', 'merge.js', 'scenes.json', 'expert.bin', 'manifest.webmanifest', 'icon.svg'];
 
 self.oninstall = (e) => { self.skipWaiting(); e.waitUntil(caches.open(STORE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); };
 self.onactivate = (e) => e.waitUntil(Promise.all([

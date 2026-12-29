@@ -122,6 +122,6 @@
     return new Uint8ClampedArray(levels[0].p);
   }
 
-  const api = { inpaint };
+  const api = { smear, inpaint };
   if (typeof module !== 'undefined') module.exports = api; else root.Fill = api;
 })(this);

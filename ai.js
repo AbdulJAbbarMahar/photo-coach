@@ -15,6 +15,7 @@ const FILES = {
   depth: HUB + 'onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_quantized.onnx',
   people: PIPE + 'ImageSegmenter-Selfie-Multiclass/resolve/c7b7e9e0f1e73c10a12114379077b5257e60c25c/selfie_multiclass_256x256.tflite',
   improve: HUB + 'techycoder/realesrgan-general-x4v3/resolve/ec6f6298b4a0c6d9afcc01dca1aee8c1873f0e07/realesr-general-x4v3-dn50.onnx',
+  colour: HUB + 'edgetools/ddcolor/resolve/4755ae9f1f7a35a9e7693b96c2a88f3432cb6ab0/ddcolor-tiny-fp16.onnx',
   eraser: HUB + 'othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx',
 };
 
@@ -172,7 +173,7 @@ const POINTS = {
 
 // Soft maps of skin, eyes, teeth and under-eyes for every face big enough to retouch.
 async function findFaces(canvas) {
-  const finder = await task('faces', 'FaceLandmarker', { numFaces: 8 }), { width: w, height: h } = canvas;
+  const finder = await task('faces', 'FaceLandmarker', { numFaces: 8, outputFaceBlendshapes: true }), { width: w, height: h } = canvas;
   const faces = finder.detect(canvas).faceLandmarks.map((p) => ({ p, width: Math.hypot((p[454].x - p[234].x) * w, (p[454].y - p[234].y) * h) / w })).filter((f) => f.width > 0.05);
   if (!faces.length) return null;
   const map = (fill) => {
@@ -212,8 +213,33 @@ export async function analyze(canvas) {
   return { ...found, objects: found.objects ?? [], failed };
 }
 
-// Open a photo. iPhone photos (HEIC) are decoded here when the browser cannot do it.
+// Several photos into one. photos = pictures as openPhoto gives them. Returns { photo, kind, used }, or null when they do not fit together.
+export async function joinPhotos(photos, progress = () => {}) {
+  const most = photos.length > 4 ? 2000 : 2800; // shortcut: smaller than the originals, because a phone's memory would not be enough otherwise
+  const sent = photos.map((p) => { const k = Math.min(1, most / Math.max(p.width, p.height)), c = new OffscreenCanvas(Math.round(p.width * k), Math.round(p.height * k)), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(p, 0, 0, c.width, c.height); return x.getImageData(0, 0, c.width, c.height); });
+  const worker = new Worker('merge.js', { type: 'module' });
+  try {
+    return await new Promise((done, fail) => {
+      worker.onmessage = ({ data }) => { if (data.error) fail(new Error(data.error)); else if ('part' in data) progress(data.part); else done(data.done); };
+      worker.onerror = (e) => fail(new Error(e.message || 'The part that joins photos did not load.'));
+      worker.postMessage(sent, sent.map((x) => x.data.buffer));
+    });
+  } finally { worker.terminate(); }
+}
+
+export const RAW = /\.(dng|cr2|cr3|crw|nef|nrw|arw|srf|sr2|raf|orf|rw2|pef|srw|3fr|iiq)$/i;
+async function openRaw(bytes) {
+  if (!globalThis.crossOriginIsolated) throw new Error('Reload the page once, then this RAW photo can be opened.'); // sw.js is needed for LibRaw's helpers
+  const worker = new Worker('raw.js', { type: 'module' });
+  try {
+    const { width, height, px, error } = await new Promise((done, fail) => { worker.onmessage = (e) => done(e.data); worker.onerror = (e) => fail(new Error(e.message || 'The RAW opener did not load.')); worker.postMessage(bytes); });
+    if (error) throw new Error(error);
+    return createImageBitmap(new ImageData(px, width, height));
+  } finally { worker.terminate(); }
+}
+// Open a photo. iPhone photos (HEIC) and RAW files are decoded here, because browsers cannot do it.
 export async function openPhoto(file, bytes) {
+  if (RAW.test(file.name ?? '')) return openRaw(bytes);
   try { return await createImageBitmap(file); } catch (error) {
     if (!globalThis.Exif.isHeic(bytes)) throw error;
     const { default: start } = await import('https://cdn.jsdelivr.net/npm/libheif-js@1.19.8/libheif-wasm/libheif-bundle.mjs');
@@ -249,6 +275,25 @@ export async function improve(photo, scale, progress) {
   ctx.globalAlpha = 0.15;
   ctx.drawImage(photo, 0, 0, out.width, out.height);
   return out;
+}
+
+// Give a black-and-white photo colours. The AI only guesses colours, at 512 by 512; every bit of light and detail stays the photo's own.
+export async function colourIn(photo) {
+  const [ort, model] = await Promise.all([runtime(), session('colour')]), n = 512, small = globalThis.Coach.toLight(draw(photo, n, n)), input = new Float32Array(3 * n * n);
+  for (let c = 0; c < 3; c++) input.set(small, c * n * n);
+  const out = await model.run({ [model.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, n, n]) }), { width: w, height: h } = photo;
+  const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), px = new ImageData(draw(photo, w, h), w, h);
+  globalThis.Coach.addColour(px.data, w, h, out[model.outputNames[0]].data, n);
+  c.getContext('2d', { willReadFrequently: true }).putImageData(px, 0, 0);
+  return c;
+}
+
+// How a photo compares with others of the same moment: { print: what is where, soft: 0 sharp to 1 blurred, shut: 0 eyes open to 1 closed }.
+export async function glance(canvas) {
+  const px = draw(canvas, canvas.width, canvas.height), print = globalThis.Coach.fingerprint(draw(canvas, 16, 16));
+  const finder = await task('faces', 'FaceLandmarker', { numFaces: 8, outputFaceBlendshapes: true }).catch(() => null);
+  const eyes = (finder?.detect(canvas).faceBlendshapes ?? []).map((f) => { const all = Object.fromEntries(f.categories.map((c) => [c.categoryName, c.score])); return Math.min(all.eyeBlinkLeft ?? 0, all.eyeBlinkRight ?? 0); }); // both, or it is a wink
+  return { print, soft: globalThis.Coach.softness(px, canvas.width, canvas.height), shut: Math.max(0, ...eyes) };
 }
 
 // Fill the hole in a square picture. Both canvases are 512 by 512; any painted pixel in `holes` counts.

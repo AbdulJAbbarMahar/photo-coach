@@ -249,4 +249,21 @@ assert.strictEqual(X.find(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), null);
   assert.deepStrictEqual([...swap(100).slice(0, 3)], [90, 60, 40]);
 }
 
+// Old photos: colour is added without touching the light, scratches are found, texture is not.
+{
+  const grey = ramp(10, 245), light = C.toLight(grey), ab = new Float32Array(2 * 4 * 4).fill(20), out = grey.slice();
+  C.addColour(out, W, H, ab, 4);
+  assert.ok(C.toLight(out).every((v, i) => Math.abs(v - light[i]) < 0.03 || light[i] < 0.12 || light[i] > 0.9), 'same light, new colour'); assert.ok(out[W * H * 2] > out[W * H * 2 + 1] + 15);
+  assert.ok(C.colourless(grey) && C.colourless(ramp(20, 200, [1.1, 1, 0.8])) && !C.colourless(mixed));
+  const S = 200, photo = (f) => { const px = new Uint8ClampedArray(S * S * 4).fill(255); for (let y = 0, i = 0; y < S; y++) for (let x = 0; x < S; x++, i += 4) px[i] = px[i + 1] = px[i + 2] = f(x, y); return px; };
+  const scratched = C.marks(photo((x, y) => (Math.abs(x - 60 - y * 0.1) < 0.8 ? 235 : Math.hypot(x - 150, y - 150) < 1.8 ? 20 : 110 + 20 * Math.sin(x / 30))), S, S).spots;
+  assert.ok(scratched[100 * S + 70] && scratched[150 * S + 150] && !scratched[50 * S + 150], 'a scratch and a speck');
+  assert.ok(C.marks(photo((x, y) => ((x + (y >> 3)) % 5 < 2 ? 200 : 60)), S, S).spots.reduce((a, b) => a + b, 0) < S, 'stripes of a shirt are no scratches');
+  const print = (seed) => C.fingerprint(Uint8ClampedArray.from({ length: 1024 }, (_, i) => 128 + 100 * Math.sin(i * seed))), one = print(0.37), two = print(0.91);
+  assert.deepStrictEqual(C.nearCopies([{ print: one, soft: 0.5, shut: 0 }, { print: one, soft: 0.1, shut: 0 }, { print: one, soft: 0.05, shut: 0.9 }, { print: two, soft: 0.9, shut: 0 }]), [1, -1, 1, -1]);
+}
+
+// Joining photos: the largest box without empty corners.
+import('./merge.js').then(({ largest }) => { const full = Uint8Array.from({ length: 100 * 60 }, (_, j) => +(j % 100 >= 10 && j >= 500 && !(j % 100 > 80 && j < 3000))); const [x, y, w, h] = largest(full, 100, 60); assert.deepStrictEqual([x, y, w, h], [10, 5, 71, 55]); });
+
 console.log('all checks passed, fill error', (error / n).toFixed(0));

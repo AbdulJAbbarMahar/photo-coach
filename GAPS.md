@@ -4,14 +4,26 @@ Checked on 2026-12-29 against the tools in Lightroom and Photoshop and what reto
 The tool lists came from search summaries of Adobe's help pages and retouching sites, plus general knowledge, so a rare tool may be missing.
 **Tested** means it was tried in the app. **Code** means the code was read and the tool is not there.
 
-**Done on 2026-12-29:** 1 to 17, 19 to 21, 25, 26, 28 to 35 and 37. They stay in the tables to show what was wrong.
+**Done on 2026-12-29:** 1 to 17, 19 to 21, 25, 26, 28 to 35 and 37. **Done on 2026-12-30:** 22, 23, 24 and 36. They stay in the tables to show what was wrong.
 
 **Still missing:**
 
 - 18, sharpening shaken photos: the free model found is 272 MB, too big for a web page.
-- 22, dust spots: paint over them with the eraser. Red eye is done, but was only tested on made-up pictures.
 - 27, stray hairs and glare on glasses: paint over them with the eraser.
-- 23, 24 and 36: old photo repair, RAW files, joining photos.
+- Scratches that run over hair, flowers or other busy parts are not found. Paint over them. Red eye was only tested on made-up pictures.
+- Colour for black and white photos is a guess: skies, grass and skin are good, clothes can be wrong.
+- Joined photos are at most 12 megapixels. Things that moved between the photos can show twice.
+- It is still careful with dark photos.
+- Not tested on a real phone, in Safari or in Firefox.
+
+## Ideas from other projects
+
+Looked at on 2026-12-30.
+
+| Project | Licence | Taken over | Left out |
+| --- | --- | --- | --- |
+| [PhotoCraft](https://github.com/storytold/photocraft) | MIT or Apache 2.0 | Joining photos: the same published methods, written new with OpenCV | Layers, brushes, vectors, Photoshop files: tools for people who edit by hand |
+| [OpenCut](https://github.com/opencut-app/opencut-classic), [Concat](https://github.com/jub0t/Concat) | MIT, AGPL 3.0 | Nothing here, they are for video | See Video Coach |
 
 ## A. Problems found by testing
 
@@ -96,10 +108,7 @@ Changing the shape of a face or body is left out on purpose.
 | Noise and enlarging | Real-ESRGAN general x4v3 | BSD 3-Clause | 5 MB | yes |
 | Hair, skin, clothes | MediaPipe selfie multiclass | Apache 2.0 | 16 MB | yes |
 | Landscape areas | PP-MobileSeg | Apache 2.0 | 24 MB | yes |
+| Colour for old photos | DDColor tiny | Apache 2.0 | 135 MB | yes |
 | Shaken photos | NAFNet GoPro | MIT | 272 MB | no, too big |
 
 Landscape areas: SegFormer may only be used for research, and DETR panoptic marked nearly the whole picture as one area. PP-MobileSeg was right on real landscapes, but makes things up on close-ups and objects, so the app only trusts it outdoors.
-
-## What is next
-
-Old photo repair (23), RAW files (24) and joining photos (36).

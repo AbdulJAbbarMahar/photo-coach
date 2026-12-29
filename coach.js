@@ -764,6 +764,87 @@
     ];
   }
 
-  const api = { AREAS, AREA_SLIDERS, areaMasks, partMask, joinMask, backdrop, develop, warp, lookOf, copyLook, toneCurve, turnHue, defaults, horizon, refineMask, blemishes, softness, whiteBalance, maskAt, blur, isSkin, lum, render, stats, suggest, gradients, distractions, thirdsCrop, skyMask, tilt, noiseLevel, HUES };
+  // ---- Old photos.
+  const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), shown = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+  const LINEAR = Float32Array.from({ length: 256 }, (_, i) => linear(i / 255)), brightness = (px, i) => 0.212671 * LINEAR[px[i]] + 0.71516 * LINEAR[px[i + 1]] + 0.072169 * LINEAR[px[i + 2]];
+  // Only the light of a picture, 0 to 1, as a grey photo would show it.
+  const toLight = (px) => Float32Array.from({ length: px.length / 4 }, (_, j) => shown(brightness(px, j * 4)));
+  // Colours from the AI (Lab a and b, n by n, all a before all b) on top of the light the photo already has.
+  function addColour(px, w, h, ab, n, strength = 0.8) {
+    const back = (v) => (v > 0.2068966 ? v ** 3 : (v - 16 / 116) / 7.787), N = n * n;
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+      const u = Math.max(0, Math.min(n - 1.001, ((x + 0.5) * n) / w - 0.5)), v = Math.max(0, Math.min(n - 1.001, ((y + 0.5) * n) / h - 0.5)), k = (v | 0) * n + (u | 0), fx = u - (u | 0), fy = v - (v | 0);
+      const at = (o) => ((ab[o + k] * (1 - fx) + ab[o + k + 1] * fx) * (1 - fy) + (ab[o + k + n] * (1 - fx) + ab[o + k + n + 1] * fx) * fy) * strength;
+      const Y = brightness(px, i), f = Y > 0.008856 ? Math.cbrt(Y) : 7.787 * Y + 16 / 116, X = 0.950456 * back(f + at(0) / 500), Z = 1.088754 * back(f - at(N) / 200);
+      px[i] = 255 * shown(3.240479 * X - 1.53715 * Y - 0.498535 * Z); px[i + 1] = 255 * shown(-0.969256 * X + 1.875991 * Y + 0.041556 * Z); px[i + 2] = 255 * shown(0.055648 * X - 0.204043 * Y + 1.057311 * Z);
+    }
+  }
+  // Black and white, or one tint all over like old brown prints: equally bright places all have the same colour.
+  function colourless(px) {
+    const sum = Array.from({ length: 16 }, () => [0, 0, 0]);
+    for (let i = 0; i < px.length; i += 4) { const b = sum[lum(px[i], px[i + 1], px[i + 2]) >> 4]; b[0] += px[i] - px[i + 1]; b[1] += px[i + 2] - px[i + 1]; b[2]++; }
+    let far = 0;
+    for (let i = 0; i < px.length; i += 4) { const b = sum[lum(px[i], px[i + 1], px[i + 2]) >> 4]; far += Math.abs(px[i] - px[i + 1] - b[0] / b[2]) + Math.abs(px[i + 2] - px[i + 1] - b[1] / b[2]); }
+    return far / (px.length / 4) < 5;
+  }
+  // Scratches and dust: thin lines and small dots that are clearly lighter or darker than everything around them.
+  // Returns { spots: 1 for every pixel to repair, lines, dots: how many were found }.
+  // faces = [{ x, y, w, h }] from 0 to 1: mouths, eyes and freckles are no damage, so there only long light lines count.
+  function marks(px, w, h, faces = []) {
+    const n = w * h, g = Float32Array.from({ length: n }, (_, j) => lum(px[j * 4], px[j * 4 + 1], px[j * 4 + 2])), r = Math.max(2, Math.round(Math.max(w, h) / 300));
+    const sweep = (a, pick) => { // lowest or highest value in a square, first along rows, then along columns
+      const row = new Float32Array(n), out = new Float32Array(n);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = a[y * w + x]; for (let d = -r; d <= r; d++) v = pick(v, a[y * w + Math.max(0, Math.min(w - 1, x + d))]); row[y * w + x] = v; }
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = row[y * w + x]; for (let d = -r; d <= r; d++) v = pick(v, row[Math.max(0, Math.min(h - 1, y + d)) * w + x]); out[y * w + x] = v; }
+      return out;
+    };
+    const open = sweep(sweep(g, Math.min), Math.max), shut = sweep(sweep(g, Math.max), Math.min), sure = Math.max(24, 6 * noiseLevel(px, w, h)), faint = sure * 0.4, spots = new Uint8Array(n);
+    // Where many small things are close together it is hair, grass or cloth, not damage.
+    const size = 8 * r, cols = Math.ceil(w / size), share = new Float32Array(cols * Math.ceil(h / size)), busy = new Float32Array(share.length), box = (j) => (((j / w) | 0) / size | 0) * cols + ((j % w) / size | 0);
+    for (let j = 0; j < n; j++) { share[box(j)]++; if (g[j] - open[j] > faint || shut[j] - g[j] > faint) busy[box(j)]++; }
+    const quiet = (j) => busy[box(j)] < share[box(j)] * 0.25, wild = (j) => busy[box(j)] > share[box(j)] * 0.5;
+    const face = (x, y) => faces.find((f) => x > f.x * w && x < (f.x + f.w) * w && y > f.y * h && y < (f.y + f.h) * h);
+    let lines = 0, dots = 0;
+    for (const [light, over] of [[true, (j) => g[j] - open[j]], [false, (j) => shut[j] - g[j]]]) {
+      const seen = new Uint8Array(n), mine = new Int32Array(n);
+      for (let s = 0; s < n; s++) {
+        if (seen[s] || over(s) <= sure || wild(s)) continue;
+        // From a clear spot along everything that still stands out a little, so soft edges come with it.
+        const group = [s]; let x0 = w, x1 = 0, y0 = h, y1 = 0, calm = 0, on = null; seen[s] = 1; const flag = s + 1; mine[s] = flag;
+        for (let k = 0; k < group.length; k++) {
+          const j = group[k], x = j % w, y = (j / w) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); if (quiet(j)) calm++; on ??= face(x, y);
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy, q = Y * w + X; if (X >= 0 && Y >= 0 && X < w && Y < h && !seen[q] && !wild(q) && over(q) > (quiet(q) ? faint : sure)) { seen[q] = 1; mine[q] = flag; group.push(q); } }
+        }
+        const long = Math.hypot(x1 - x0 + 1, y1 - y0 + 1), thin = (2 * group.length) / group.reduce((sum, j) => sum + (mine[j - 1] !== flag || mine[j + 1] !== flag || mine[j - w] !== flag || mine[j + w] !== flag ? 1 : 0), 0); // average thickness, also right where lines cross
+        const line = long > 12 * r && thin <= 1.6 * r && (calm > group.length * 0.3 || long > 40 * r) && (!on || (light && long > on.h * h * 0.35)), dot = !on && !line && long < 4 * r && group.length > 2 && calm === group.length;
+        if (!line && !dot) continue;
+        if (line) lines++; else dots++;
+        for (const j of group) { const x = j % w, y = (j / w) | 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) spots[Math.max(0, Math.min(h - 1, y + dy)) * w + Math.max(0, Math.min(w - 1, x + dx))] = 1; }
+      }
+    }
+    return { spots, lines, dots };
+  }
+
+  // ---- Many photos: which ones show the same moment, and which of those is the best.
+  // px = the photo at 16 by 16. Light and contrast do not count, only what is where.
+  function fingerprint(px) {
+    const v = Array.from({ length: px.length / 4 }, (_, j) => [0, 1, 2].map((c) => px[j * 4 + c])).flat(), mean = v.reduce((a, b) => a + b, 0) / v.length, size = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0)) || 1;
+    return v.map((x) => (x - mean) / size);
+  }
+  const alike = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0); // 1 = the same picture
+  // list = [{ print, soft, shut }] in the order they were taken. Returns, per photo, the number of the better one it is nearly the same as, or -1.
+  function nearCopies(list, line = 0.94) {
+    const out = list.map(() => -1), fault = (p) => p.soft + 0.7 * (p.shut > 0.5 ? 1 : 0);
+    for (let i = 0; i < list.length;) {
+      let end = i + 1;
+      while (end < list.length && alike(list[end - 1].print, list[end].print) > line) end++;
+      let best = i; for (let k = i + 1; k < end; k++) if (fault(list[k]) < fault(list[best]) - 0.02) best = k;
+      for (let k = i; k < end; k++) if (k !== best) out[k] = best;
+      i = end;
+    }
+    return out;
+  }
+
+  const api = { toLight, addColour, colourless, marks, fingerprint, nearCopies, AREAS, AREA_SLIDERS, areaMasks, partMask, joinMask, backdrop, develop, warp, lookOf, copyLook, toneCurve, turnHue, defaults, horizon, refineMask, blemishes, softness, whiteBalance, maskAt, blur, isSkin, lum, render, stats, suggest, gradients, distractions, thirdsCrop, skyMask, tilt, noiseLevel, HUES };
   if (typeof module !== 'undefined') module.exports = api; else root.Coach = api;
 })(this);
