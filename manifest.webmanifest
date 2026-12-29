@@ -1,0 +1,11 @@
+{
+  "name": "Photo Coach",
+  "short_name": "Photo Coach",
+  "description": "Edits your photo by itself. Free, and your photo never leaves your device.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#17181c",
+  "theme_color": "#17181c",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

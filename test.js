@@ -182,4 +182,63 @@ for (const le of [true, false]) {
 }
 assert.strictEqual(X.find(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), null);
 
+// Masks people make: shapes, colours, joining.
+{
+  const px = image((x) => (x < 20 ? [200, 40, 40] : [60, 60, 160])), at = (m, x, y) => m.data[y * W + x];
+  const circle = C.partMask(px, W, H, 'circle', { x: 20, y: 20 }, { x: 30, y: 20 }), line = C.partMask(px, W, H, 'line', { x: 0, y: 5 }, { x: 0, y: 35 }), red = C.partMask(px, W, H, 'colour', { x: 5, y: 5 });
+  assert.ok(at(circle, 20, 20) === 1 && at(circle, 35, 20) === 0 && at(line, 9, 0) === 1 && at(line, 9, 39) === 0);
+  assert.ok(at(red, 3, 30) > 0.95 && at(red, 30, 3) < 0.05, 'same colour is found anywhere');
+  assert.ok(at(C.joinMask(red, circle, 'take'), 19, 20) < 0.01 && at(C.joinMask(red, circle, 'keep'), 3, 3) < 0.01 && at(C.joinMask(null, circle, 'add'), 20, 20) === 1);
+  const own = { part1: red }, turned = C.render(px, W, H, { ...C.defaults(), part1Hue: 66 }, { own });
+  assert.ok(turned[1] > turned[0] + 40, 'a red thing becomes green'); assert.deepStrictEqual([...turned.slice(-4)], [60, 60, 160, 255], 'the rest keeps its colour');
+}
+// Curve, black and white, glow, grain, look of another photo, warp.
+{
+  const flat = image(() => [100, 100, 100]), colour = image((x) => (x < 20 ? [200, 60, 60] : [60, 60, 200])), one = (px, p, extra) => C.render(px, W, H, P(p), extra);
+  assert.ok(C.toneCurve(P({})).every((v, i) => Math.abs(v - i) < 0.01), 'an untouched curve changes nothing');
+  assert.ok(C.toneCurve(P({ curve1: 100, curve3: -100 })).every((v, i, a) => !i || v >= a[i - 1] - 1e-3), 'a curve never folds back');
+  assert.ok(one(flat, { curve1: 40 })[0] > 105 && one(flat, { curve4: -40 })[0] >= 99);
+  const bw = one(colour, { bw: 100, bwRed: 80, bwBlue: -80 });
+  assert.ok(bw[0] === bw[1] && bw[1] === bw[2] && bw[0] > bw[(W - 1) * 4] + 60, 'reds light, blues dark');
+  const grain = one(flat, { grain: 50 }), mean = grain.reduce((a, v, i) => a + (i % 4 === 0 ? v : 0), 0) / (W * H);
+  assert.ok(new Set(grain).size > 8 && Math.abs(mean - 100) < 2, 'grain does not change the brightness');
+  assert.deepStrictEqual([...one(flat, { grain: 50 })], [...grain], 'grain stays still');
+  assert.ok(one(image((x) => (x < 20 ? [230, 230, 230] : [100, 100, 100])), { glow: 60 })[21 * 4] > 105, 'light spills over');
+  const from = C.lookOf(colour), warm = C.lookOf(image((x) => (x < 20 ? [220, 170, 90] : [120, 80, 40]))), like = C.lookOf(one(colour, { match: 100 }, { match: C.copyLook(from, warm) }));
+  assert.ok(Math.abs(like.r - warm.r) < Math.abs(from.r - warm.r) / 2 && Math.abs(like.b - warm.b) < Math.abs(from.b - warm.b) / 2, 'colours move to the other photo');
+  const lines = image((x) => (x % 8 < 4 ? [0, 0, 0] : [255, 255, 255]));
+  assert.strictEqual(C.warp(lines, W, H, {}), lines);
+  for (const how of [{ vertical: 60 }, { horizontal: -60 }, { bend: 80 }, { bend: -80 }]) { const o = C.warp(image(() => [9, 9, 9]), W, H, how); assert.ok(o.every((v, i) => v === (i % 4 === 3 ? 255 : 9)), 'no empty corners'); }
+  const leaning = (o, y) => { let first = -1; for (let x = 0; x < W; x++) if (o[(y * W + x) * 4] > 128) { first = x; break; } return first; }, lean = C.warp(image((x) => (x < 10 ? [0, 0, 0] : [255, 255, 255])), W, H, { vertical: 60 });
+  assert.notStrictEqual(leaning(lean, 2), leaning(lean, H - 3), 'walls change their slant');
+}
+// Even skin: patches go, fine texture and the shape of the face stay.
+{
+  const all = { w: 1, h: 1, data: new Float32Array([1]) }, none = { w: 1, h: 1, data: new Float32Array([0]) }, face = { width: 1, eyes: none, teeth: none, under: none, skin: all, spots: none }, l = (px, x) => px[(20 * W + x) * 4];
+  const patches = image((x) => { const v = 150 + 8 * Math.sin(x * 0.8); return [v, v, v]; }), even = C.render(patches, W, H, P({ even: 100 }), { face }), swing = (px) => { const v = Array.from({ length: 24 }, (_, x) => l(px, x + 8)); return Math.max(...v) - Math.min(...v); };
+  assert.ok(swing(even) < swing(patches) * 0.7);
+  const shape = image((x) => [100 + x * 2, 100 + x * 2, 100 + x * 2]), kept = C.render(shape, W, H, P({ even: 100 }), { face });
+  assert.ok(Math.abs(l(kept, 30) - l(kept, 10) - 40) < 4, 'light across the face stays');
+}
+// Lens fringes go, a purple flower stays. Red eyes go, brown eyes stay.
+{
+  const edge = image((x) => (x < 19 ? [250, 250, 250] : x < 21 ? [150, 60, 200] : [20, 20, 20])), i = (20 * W + 19) * 4, fixed = C.render(edge, W, H, P({ fringe: 100 }));
+  assert.ok(Math.min(fixed[i], fixed[i + 2]) - fixed[i + 1] < 45);
+  const flower = image(() => [150, 60, 200]);
+  assert.deepStrictEqual([...C.render(flower, W, H, P({ fringe: 100 }))], [...flower]);
+  const all = { w: 1, h: 1, data: new Float32Array([1]) }, none = { w: 1, h: 1, data: new Float32Array([0]) }, face = { eyes: all, teeth: none, under: none, skin: none, spots: none };
+  assert.ok(C.render(image(() => [190, 40, 40]), W, H, P({ redEye: 100 }), { face })[0] < 60);
+  assert.strictEqual(C.render(image(() => [110, 70, 45]), W, H, P({ redEye: 100 }), { face })[0], 110);
+}
+// Distance blur leaves the subject's distance sharp. A sky picture fills only the sky.
+{
+  const checks = image((x, y) => ((x + y) % 2 ? [40, 40, 40] : [200, 200, 200])), m = { w: 2, h: 1, data: new Float32Array([1, 0]) }, depth = { w: 2, h: 1, data: new Float32Array([1, 0]) };
+  const o = C.render(checks, W, H, P({ backgroundBlur: 100 }), { mask: { w: 40, h: 1, data: Float32Array.from({ length: 40 }, (_, x) => (x < 10 ? 1 : 0)) }, depth: { w: 40, h: 1, data: Float32Array.from({ length: 40 }, (_, x) => (x < 20 ? 1 : 0)) } }), step = (x) => Math.abs(o[(20 * W + x) * 4] - o[(20 * W + x + 1) * 4]);
+  assert.ok(step(4) === 160 && step(14) > 150 && step(36) < 80, 'only far things get soft');
+  const lit = C.render(image((x) => (x < 20 ? [250, 250, 250] : [40, 40, 40])), W, H, P({ backgroundBlur: 100 }), { mask: { w: 40, h: 1, data: Float32Array.from({ length: 40 }, (_, x) => (x < 20 ? 1 : 0)) } });
+  assert.ok(lit[(20 * W + 21) * 4] < 48, 'a bright subject leaves no halo');
+  const photo = { w: 1, h: 1, data: Uint8ClampedArray.from([10, 20, 220, 255]) }, n = C.render(image(() => [180, 180, 180]), W, H, P({ newSky: 100 }), { areas: { sky: { w: 1, h: 40, data: Float32Array.from({ length: 40 }, (_, y) => (y < 10 ? 1 : 0)) } }, skyPhoto: photo });
+  assert.deepStrictEqual([...n.slice(0, 3), ...n.slice(-4, -1)], [10, 20, 220, 180, 180, 180]);
+}
+
 console.log('all checks passed, fill error', (error / n).toFixed(0));

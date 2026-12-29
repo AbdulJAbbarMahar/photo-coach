@@ -105,6 +105,17 @@
     }));
   }
 
+  // Is a good part of the eyes glowing red? Brown eyes and red lids are far less red than that.
+  function redEyes(px, w, h, face) {
+    if (!face?.eyes) return false;
+    let red = 0, all = 0;
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+      const m = C.maskAt(face.eyes, x / Math.max(1, w - 1), y / Math.max(1, h - 1));
+      if (m) { all += m; if (px[i] > 90 && px[i] > 2 * Math.max(px[i + 1], px[i + 2])) red += m; }
+    }
+    return red > 0.12 * all;
+  }
+
   // Everything the plans need to know. scene = { kind, mask, face, faces, objects }.
   function measure(px, w, h, scene = {}) {
     const s = C.stats(px, w, h), areas = outdoorAreas(scene.kind, scene.areas ?? {});
@@ -122,7 +133,7 @@
     }
     const total = w * h, share = inside / total;
     return { ...s, kind, areas: areaFacts(px, w, h, areas), vivid: vivid / total, blue: blue / total, bluish: bluish / total, mono: s.sat < 0.035, light: lightWithSky(px, w, h, areas.sky), noise: C.noiseLevel(px, w, h),
-      skin: averageSkin(px, w, h, scene.face), subject: share > 0.02 && share < 0.85 ? { share, light: inL / inside, around: outL / (total - inside) } : null };
+      skin: averageSkin(px, w, h, scene.face), redEye: redEyes(px, w, h, scene.face), subject: share > 0.02 && share < 0.85 ? { share, light: inL / inside, around: outL / (total - inside) } : null };
   }
 
   const add = (p, extra, k = 1) => { for (const [key, v] of Object.entries(extra)) p[key] = Math.round((p[key] || 0) + v * k); };
@@ -220,8 +231,9 @@
       why.push(['Lit the subject', 'The subject was darker than what is behind it. Eyes go to the brightest part first.', ['subjectLight']]);
     }
     if (scene.face) {
-      p.skin = 28; p.eyes = 25; p.teeth = 45; p.underEye = 22; p.spots = 100;
-      why.push(['Retouched the face gently', 'Evened the skin but kept its texture, brightened the eyes, took yellow out of teeth, softened shadows under the eyes. Red spots are healed; moles and scars stay.', ['skin', 'eyes', 'teeth', 'underEye', 'spots']]);
+      p.skin = 28; p.eyes = 25; p.teeth = 45; p.underEye = 22; p.spots = 100; p.even = 30; p.shine = 30;
+      why.push(['Retouched the face gently', 'Evened the skin but kept its texture, brightened the eyes, took yellow out of teeth, softened shadows under the eyes. Calmed shiny and blotchy patches. Red spots are healed; moles and scars stay.', ['skin', 'eyes', 'teeth', 'underEye', 'spots', 'even', 'shine']]);
+      if (f.redEye) { p.redEye = 100; why.push(['Fixed red eyes', 'The flash was reflected by the back of the eye.', ['redEye']]); }
     }
     return why;
   }
@@ -310,7 +322,7 @@
     return SCENES[f.kind].wb >= 0.6 && s.light.sure > 0.5 && Math.hypot(s.light.rg, s.light.bg) > 0.15 ? tintName(s.light.rg, s.light.bg) : null;
   }
 
-  const KEEP = ['temp', 'tint', 'noise', 'skin', 'eyes', 'teeth', 'underEye', 'spots']; // repairs, not style
+  const KEEP = ['temp', 'tint', 'noise', 'skin', 'eyes', 'teeth', 'underEye', 'spots', 'even', 'shine', 'redEye']; // repairs, not style
   // Pull every slider part of the way back to neutral.
   function soften(p, k = 0.75) {
     const d = C.defaults(), out = { ...p };

@@ -10,6 +10,11 @@ const FILES = {
   scene: HUB + 'rub-1/TinyCLIP-ViT-8M-16-image-encoder-ONNX/resolve/2cf4bbbf7a1e30e05f54b2cf1d5e4340bd1bb73d/onnx/vision_model_quantized.onnx',
   areas: HUB + 'srom5/pp-mobileseg-base-ade20k-onnx/resolve/3d2263fef56e6e9ad46292c76df5bde354ff9261/pp-mobileseg-base.onnx',
   person: HUB + 'Xenova/modnet/resolve/main/onnx/model_quantized.onnx',
+  selectImage: HUB + 'Xenova/slimsam-77-uniform/resolve/5850ab45f587c112167512ffef949107115e26a0/onnx/vision_encoder_quantized.onnx',
+  selectPoint: HUB + 'Xenova/slimsam-77-uniform/resolve/5850ab45f587c112167512ffef949107115e26a0/onnx/prompt_encoder_mask_decoder_quantized.onnx',
+  depth: HUB + 'onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_quantized.onnx',
+  people: PIPE + 'ImageSegmenter-Selfie-Multiclass/resolve/c7b7e9e0f1e73c10a12114379077b5257e60c25c/selfie_multiclass_256x256.tflite',
+  improve: HUB + 'techycoder/realesrgan-general-x4v3/resolve/ec6f6298b4a0c6d9afcc01dca1aee8c1873f0e07/realesr-general-x4v3-dn50.onnx',
   eraser: HUB + 'othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx',
 };
 
@@ -40,6 +45,8 @@ const task = (key, type, options) => once(key, async () => {
 const runtime = (kind = 'wasm') => once('runtime-' + kind, async () => {
   const ort = await import(`${ORT}ort.${kind}.min.mjs`);
   ort.env.wasm.wasmPaths = ORT;
+  ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency >> 1 || 1) : 1; // sw.js makes more than one possible
+  if (kind === 'wasm') ort.env.wasm.proxy = true; // work in the background, so the page does not freeze
   return ort;
 });
 const session = (key, options, kind) => once(key, async () => {
@@ -106,6 +113,53 @@ export async function personMask(canvas) {
   return { w, h, data: Float32Array.from(out[model.outputNames[0]].data) };
 }
 
+// Tap to select. Looking at the photo takes some seconds and is done once; every tap after that is quick.
+let looked = {};
+async function lookToSelect(canvas) {
+  if (looked.canvas !== canvas) looked = { canvas, result: (async () => {
+    const [ort, model] = await Promise.all([runtime(), session('selectImage')]), n = 1024, k = n / Math.max(canvas.width, canvas.height), w = Math.round(canvas.width * k), h = Math.round(canvas.height * k);
+    const px = draw(canvas, w, h), data = new Float32Array(3 * n * n), mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) data[c * n * n + y * n + x] = (px[(y * w + x) * 4 + c] / 255 - mean[c]) / std[c];
+    const out = await model.run({ pixel_values: new ort.Tensor('float32', data, [1, 3, n, n]) });
+    return { w, h, maps: Object.fromEntries(Object.entries(out).map(([key, t]) => [key, { data: t.data, dims: t.dims }])) };
+  })().catch((error) => { looked = {}; throw error; }) };
+  return looked.result;
+}
+// points = [x, y] pairs from 0 to 1, all on the same thing. Up to three answers for one tap (a wheel, or the whole car), small to large. `best` is the largest one the model believes in: people who tap a car mean the car, not its bumper.
+export async function selectAt(canvas, ...points) {
+  const [ort, model, { w, h, maps }] = await Promise.all([runtime(), session('selectPoint'), lookToSelect(canvas)]);
+  const given = Object.fromEntries(Object.entries(maps).map(([key, t]) => [key, new ort.Tensor('float32', t.data.slice(), t.dims)])); // copies, because running hands the data over
+  const { iou_scores: trust, pred_masks: masks } = await model.run({ ...given, input_points: new ort.Tensor('float32', points.flatMap(([u, v]) => [u * w, v * h]), [1, 1, points.length, 2]), input_labels: new ort.Tensor('int64', points.map(() => 1n), [1, 1, points.length]) });
+  const n = masks.dims.at(-1), mw = Math.round((n * w) / 1024), mh = Math.round((n * h) / 1024);
+  const all = [0, 1, 2].map((i) => {
+    const data = new Float32Array(mw * mh);
+    for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) data[y * mw + x] = 1 / (1 + Math.exp(-masks.data[(i * n + y) * n + x]));
+    return { w: mw, h: mh, data, trust: trust.data[i], share: data.reduce((a, b) => a + b, 0) / data.length };
+  }).sort((a, b) => a.share - b.share);
+  const sure = all.findLastIndex((m) => m.trust > 0.6);
+  return { all, best: sure < 0 ? all.reduce((b, m, i) => (m.trust > all[b].trust ? i : b), 0) : sure };
+}
+
+// How near everything is: 1 = nearest, 0 = farthest.
+export async function distances(canvas) {
+  const [ort, model] = await Promise.all([runtime(), session('depth')]), k = 392 / Math.min(canvas.width, canvas.height), w = Math.round((canvas.width * k) / 14) * 14, h = Math.round((canvas.height * k) / 14) * 14;
+  const { predicted_depth: out } = await model.run({ pixel_values: tensor(ort, draw(canvas, w, h), w, h, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]) });
+  let lo = Infinity, hi = -Infinity;
+  for (const v of out.data) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  return { w: out.dims.at(-1), h: out.dims.at(-2), data: Float32Array.from(out.data, (v) => (v - lo) / (hi - lo || 1)) };
+}
+
+// Hair, skin and clothes of the people in the photo.
+export async function peopleParts(canvas) {
+  const segmenter = await task('people', 'ImageSegmenter', { outputCategoryMask: false, outputConfidenceMasks: true }), out = {};
+  segmenter.segment(canvas, ({ confidenceMasks: m }) => {
+    const take = (...ids) => { const parts = ids.map((i) => m[i].getAsFloat32Array()); return { w: m[0].width, h: m[0].height, data: Float32Array.from(parts[0], (_, j) => Math.min(1, parts.reduce((a, q) => a + q[j], 0))) }; };
+    Object.assign(out, { hair: take(1), skin: take(2, 3), clothes: take(4) });
+  });
+  for (const key of Object.keys(out)) if (out[key].data.reduce((a, b) => a + b, 0) / out[key].data.length < 0.005) delete out[key];
+  return out;
+}
+
 // Landmark numbers in MediaPipe's 478-point face map.
 const POINTS = {
   oval: [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109],
@@ -141,6 +195,7 @@ async function findFaces(canvas) {
     width: faces.reduce((a, f) => a + f.width, 0) / faces.length,
     boxes: faces.map(({ p }) => { const x = p.map((q) => q.x), y = p.map((q) => q.y); return { x: Math.min(...x), y: Math.min(...y), w: Math.max(...x) - Math.min(...x), h: Math.max(...y) - Math.min(...y) }; }),
     skin: map((shape) => { shape(POINTS.oval, 0.02); for (const part of [...POINTS.eyes, ...POINTS.brows, POINTS.lips]) shape(part, 0.012, true, 0.05); }),
+    lips: map((shape) => { shape(POINTS.lips, 0.012); shape(POINTS.mouth, 0.006, true); }),
     eyes: map((shape) => POINTS.eyes.forEach((e) => shape(e, 0.006))),
     under: map((shape) => POINTS.under.forEach((e) => shape(e, 0.02))),
     // Only when the mouth is open enough to show teeth.
@@ -168,6 +223,32 @@ export async function openPhoto(file, bytes) {
     await new Promise((done, fail) => image.display(picture, (ok) => (ok ? done() : fail(error))));
     return createImageBitmap(picture);
   }
+}
+
+// Redraw a photo without grain and with crisper detail, `scale` times larger. Works in small squares that overlap, so no seams show.
+export async function improve(photo, scale, progress) {
+  const kind = (await navigator.gpu?.requestAdapter()) ? 'webgpu' : 'wasm'; // a graphics card is about twice as fast
+  const [ort, model] = await Promise.all([runtime(kind), session('improve', { executionProviders: [kind] }, kind)]), size = 224, edge = 12, step = size - 2 * edge, { width: w, height: h } = photo;
+  const out = Object.assign(document.createElement('canvas'), { width: w * scale, height: h * scale }), ctx = out.getContext('2d'), cols = Math.ceil(w / step), rows = Math.ceil(h / step);
+  ctx.imageSmoothingQuality = 'high';
+  const tile = Object.assign(document.createElement('canvas'), { width: size * 4, height: size * 4 }), tileCtx = tile.getContext('2d');
+  const source = Object.assign(document.createElement('canvas'), { width: size, height: size }), sourceCtx = source.getContext('2d', { willReadFrequently: true });
+  sourceCtx.drawImage(photo, 0, 0, size, size); // something to stand on beyond the edge of a tiny photo
+  for (let n = 0; n < cols * rows; n++) {
+    if (await progress(n / (cols * rows)) === false) return null;
+    const x = (n % cols) * step, y = Math.floor(n / cols) * step;
+    const sx = Math.max(0, Math.min(x - edge, w - size)), sy = Math.max(0, Math.min(y - edge, h - size));
+    sourceCtx.drawImage(photo, sx, sy, Math.min(size, w), Math.min(size, h), 0, 0, Math.min(size, w), Math.min(size, h));
+    const { output } = await model.run({ input: tensor(ort, sourceCtx.getImageData(0, 0, size, size).data, size, size, [0, 0, 0], [1, 1, 1]) }), v = await output.getData(), N = size * 4, px = new ImageData(N, N);
+    for (let j = 0; j < N * N; j++) { for (let c = 0; c < 3; c++) px.data[j * 4 + c] = v[c * N * N + j] * 255; px.data[j * 4 + 3] = 255; }
+    tileCtx.putImageData(px, 0, 0);
+    const cw = Math.min(step, w - x), ch = Math.min(step, h - y);
+    ctx.drawImage(tile, (x - sx) * 4, (y - sy) * 4, cw * 4, ch * 4, x * scale, y * scale, cw * scale, ch * scale);
+  }
+  // A little of the original keeps natural texture, so the result does not look painted.
+  ctx.globalAlpha = 0.15;
+  ctx.drawImage(photo, 0, 0, out.width, out.height);
+  return out;
 }
 
 // Fill the hole in a square picture. Both canvases are 512 by 512; any painted pixel in `holes` counts.
