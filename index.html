@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- The page may only fetch from itself and from where the AI files are kept. This also stops the usage log that MediaPipe would send to Google. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data: https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co https://storage.googleapis.com/mediapipe-models/">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Photo Coach</title>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><meta name="theme-color" content="#17181c">
